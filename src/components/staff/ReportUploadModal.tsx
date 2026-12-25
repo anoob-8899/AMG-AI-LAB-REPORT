@@ -2,7 +2,6 @@
 
 import React, { useRef, useState } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   FileUp,
   Loader2,
@@ -24,6 +23,8 @@ const CATEGORIES: LabReport["category"][] = [
   "Liver Function Test",
   "Kidney Function Test",
   "Blood Glucose",
+  "Urine Analysis",
+  "Vitamin Tests",
 ];
 
 export function ReportUploadModal({
@@ -42,28 +43,18 @@ export function ReportUploadModal({
   const [progress, setProgress] = useState(0);
   const [phase, setPhase] = useState<"idle" | "uploading" | "extracting" | "done" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState("");
-  const [duplicateWarning, setDuplicateWarning] = useState("");
 
   if (!open) return null;
 
   const validateAndSelectFile = (f: File) => {
     setErrorMsg("");
-    setDuplicateWarning("");
     if (f.type !== "application/pdf" && !f.name.toLowerCase().endsWith(".pdf")) {
-      setErrorMsg("Only PDF laboratory reports (.pdf) are accepted.");
+      setErrorMsg("Please select a PDF file.");
       return;
     }
     if (f.size > 20 * 1024 * 1024) {
-      setErrorMsg("File exceeds maximum 20 MB limit.");
+      setErrorMsg("File must be under 20 MB.");
       return;
-    }
-    const existingDup = reports.find(
-      (r) => r.originalFileName.toLowerCase() === f.name.toLowerCase()
-    );
-    if (existingDup) {
-      setDuplicateWarning(
-        `Possible duplicate detected: "${f.name}" matches existing report ${existingDup.reportCode}. You can still proceed if this is a revised issue.`
-      );
     }
     setFile(f);
   };
@@ -75,16 +66,22 @@ export function ReportUploadModal({
       setErrorMsg("Please select a registered patient.");
       return;
     }
+    if (!file) {
+      setErrorMsg("Please select a laboratory report PDF file to extract.");
+      return;
+    }
 
     setErrorMsg("");
     setPhase("uploading");
     setProgress(25);
 
     try {
+      const existingHashes = reports
+        .filter((r) => r.patientId === patient.id)
+        .map((r) => r.fileHash);
+
       const formData = new FormData();
-      if (file) {
-        formData.append("file", file);
-      }
+      formData.append("file", file);
       formData.append("patientId", patient.id);
       formData.append("patientName", patient.fullName);
       formData.append("patientCode", patient.patientCode);
@@ -93,6 +90,7 @@ export function ReportUploadModal({
       formData.append("category", category);
       formData.append("isScanned", String(isScanned));
       formData.append("uploadedBy", currentStaff.name);
+      formData.append("existingHashes", JSON.stringify(existingHashes));
 
       setProgress(55);
       setPhase("extracting");
@@ -130,11 +128,8 @@ export function ReportUploadModal({
         <div className="flex items-center justify-between border-b border-[#EAECEB] pb-3">
           <div>
             <h2 className="text-[15.5px] font-semibold text-[#202928]">
-              Upload Conventional Laboratory Report
+              Upload Report PDF
             </h2>
-            <p className="text-[11.5px] text-[#64736F]">
-              Original PDF is stored separately and preserved unchanged.
-            </p>
           </div>
           <button
             type="button"
@@ -226,10 +221,10 @@ export function ReportUploadModal({
             ) : (
               <div className="mt-2">
                 <div className="font-medium text-[#202928]">
-                  Drop laboratory PDF here or click to browse
+                  Drop PDF here or click to browse
                 </div>
                 <div className="mt-0.5 text-[11px] text-[#64736F]">
-                  Supports digital PDFs and scanned reports (optional in Demo Mode — leave blank to process a sample {category} PDF)
+                  PDF up to 20 MB &middot; Digital &amp; scanned pages auto-detected
                 </div>
               </div>
             )}
@@ -243,18 +238,11 @@ export function ReportUploadModal({
               onChange={(e) => setIsScanned(e.target.checked)}
               className="rounded border-[#C8D3D0] text-[#388E83] focus:ring-[#388E83]"
             />
-            Treat as scanned image PDF (routes through OCR verification &amp; flags low-confidence fields)
+            Force OCR on all pages (auto-detected by default)
           </label>
 
-          {duplicateWarning && (
-            <div className="flex items-start gap-2 rounded-[8px] border border-[#E6D4A3] bg-[#FBF7EC] px-3 py-2 text-[11.5px] text-[#7A5D1F]">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{duplicateWarning}</span>
-            </div>
-          )}
-
           {errorMsg && (
-            <div className="rounded-[8px] border border-[#E8C3BA] bg-[#FDF4F2] px-3 py-2 text-[12px] text-[#8F3E2D]">
+            <div className="rounded-[8px] border border-[#DCE3E0] bg-[#F0F2F1] px-3 py-2 text-[12px] text-[#202928]">
               {errorMsg}
             </div>
           )}

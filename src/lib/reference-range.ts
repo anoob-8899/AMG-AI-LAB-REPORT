@@ -111,15 +111,15 @@ export function classifyTestResult(params: {
 export function classificationLabel(c: ResultClassification): string {
   switch (c) {
     case "within_range":
-      return "Within range";
+      return "Normal";
     case "above_range":
-      return "Above range";
+      return "High";
     case "below_range":
-      return "Below range";
+      return "Low";
     case "critical_urgent":
-      return "Urgent — Lab Flagged";
+      return "Review";
     case "unclassified":
-      return "Cannot be auto-classified";
+      return "Note";
   }
 }
 

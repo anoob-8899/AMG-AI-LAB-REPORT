@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { LabReport } from "@/types/lab";
 import { generateReportExplanation } from "@/lib/ai-engine";
+import {
+  assertDemoDataIsolation,
+  EnvConfigError,
+  sanitizeErrorMessage,
+} from "@/lib/env";
 
 // Simple in-memory rate limiter for API protection
 const requestCounts = new Map<string, { count: number; resetAt: number }>();
@@ -35,12 +40,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    assertDemoDataIsolation({
+      isDemoData: body.report.isDemoData,
+      context: "report explanation",
+    });
+
+    // MANDATORY SAFETY GATE: Prevent AI explanation generation until staff verification is completed
+    const unverifiedCount = body.report.tests.filter((t) => !t.verifiedByStaff).length;
+    if (body.report.tests.length === 0 || unverifiedCount > 0) {
+      return NextResponse.json(
+        {
+          error: `Extraction verification required: ${unverifiedCount} test marker(s) must be verified by staff before generating AI explanations.`,
+          code: "VERIFICATION_REQUIRED",
+        },
+        { status: 409 }
+      );
+    }
+
+    if (body.report.patientIdentityVerified === false) {
+      return NextResponse.json(
+        {
+          error:
+            "Patient identity confirmation required before generating AI explanations.",
+          code: "PATIENT_IDENTITY_UNVERIFIED",
+        },
+        { status: 409 }
+      );
+    }
+
     const result = await generateReportExplanation(body.report);
     return NextResponse.json(result);
   } catch (err) {
+    const status = err instanceof EnvConfigError ? err.statusCode : 500;
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "AI explanation failed." },
-      { status: 500 }
+      { error: sanitizeErrorMessage(err, "AI explanation failed.") },
+      { status }
     );
   }
 }

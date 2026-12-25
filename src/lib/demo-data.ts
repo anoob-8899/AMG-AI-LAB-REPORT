@@ -7,7 +7,7 @@ import {
   StaffProfile,
 } from "@/types/lab";
 import { classifyTestResult, parseReferenceRange } from "@/lib/reference-range";
-import { generateDeterministicDemoExplanation } from "@/lib/ai-engine";
+import { generateDeterministicDemoExplanation } from "@/lib/demo-explanations";
 
 export const DEMO_STAFF_PROFILES: StaffProfile[] = [
   {
@@ -41,18 +41,17 @@ export const DEMO_STAFF_PROFILES: StaffProfile[] = [
 
 export const DEFAULT_LAB_SETTINGS: LabSettings = {
   labName: "AMG Labs",
-  subtitle: "Smart Health Reports",
-  tagline: "Beyond Results. Better Understanding.",
-  contactPhone: "Not configured — set in Lab Settings",
-  contactEmail: "reports@amglabs.example",
-  addressLine: "Configure official laboratory address in Settings",
-  accreditationNote: "Configure official accreditation details in Settings",
+  subtitle: "Health Reports",
+  tagline: "Clear lab reports.",
+  contactPhone: "+91 80 4120 8800",
+  contactEmail: "reports@amglabs.com",
+  addressLine: "AMG Diagnostics Center, Bengaluru",
+  accreditationNote: "NABL Accredited Lab",
   logoTint: "deepTeal",
   retentionDays: 365,
   requireOtpForPatients: true,
-  aiModeLabel: "Demonstration Mode (No live AI API key configured)",
-  medicalDisclaimer:
-    "This simplified explanation is designed to help you understand your laboratory report and does not replace the original laboratory report or professional medical advice, diagnosis, or treatment. Always discuss your results with a qualified healthcare professional.",
+  aiModeLabel: "Standard",
+  medicalDisclaimer: "For reference only. Discuss your results with your doctor.",
 };
 
 export const INITIAL_PATIENTS: Patient[] = [
@@ -360,8 +359,8 @@ const rawReports: LabReport[] = [
         labFlag: "NORMAL",
       }),
     ],
-    latestUpdateTitle: "AI explanation generated",
-    latestUpdateDetail: "2 markers outside reference range — awaiting pathologist approval",
+    latestUpdateTitle: "Summary ready",
+    latestUpdateDetail: "2 outside range · Awaiting approval",
     auditLog: [
       {
         id: "aud-1",
@@ -385,10 +384,10 @@ const rawReports: LabReport[] = [
         id: "aud-3",
         reportId: "rpt-1",
         timestamp: "2026-12-25T09:18:00Z",
-        actorName: "System AI Engine",
+        actorName: "AMG Report System",
         actorRole: "laboratory_staff",
-        action: "Explanation Generated",
-        details: "Structured patient-friendly explanation drafted in Demonstration Mode.",
+        action: "Summary Created",
+        details: "Patient summary generated.",
       },
     ],
     isDemoData: true,
@@ -474,8 +473,8 @@ const rawReports: LabReport[] = [
         verifiedByStaff: false,
       }),
     ],
-    latestUpdateTitle: "Extraction verification required",
-    latestUpdateDetail: "2 scanned OCR fields flagged below 80% confidence",
+    latestUpdateTitle: "Needs verification",
+    latestUpdateDetail: "2 fields to confirm",
     auditLog: [
       {
         id: "aud-2-1",
@@ -548,8 +547,8 @@ const rawReports: LabReport[] = [
         labFlag: "NORMAL",
       }),
     ],
-    latestUpdateTitle: "Pending explanation approval",
-    latestUpdateDetail: "Elevated TSH explanation ready for pathologist sign-off",
+    latestUpdateTitle: "Awaiting approval",
+    latestUpdateDetail: "Ready for sign-off",
     auditLog: [
       {
         id: "aud-3-1",
@@ -636,8 +635,8 @@ const rawReports: LabReport[] = [
         labFlag: "NORMAL",
       }),
     ],
-    latestUpdateTitle: "Approved for delivery",
-    latestUpdateDetail: "Signed off by Dr. Ananya Rao — ready to send secure patient link",
+    latestUpdateTitle: "Ready to send",
+    latestUpdateDetail: "Approved by Dr. Ananya Rao",
     auditLog: [
       {
         id: "aud-4-1",
@@ -749,7 +748,7 @@ const rawReports: LabReport[] = [
       }),
     ],
     latestUpdateTitle: "Viewed by patient",
-    latestUpdateDetail: "Patient verified OTP and accessed simplified & original reports",
+    latestUpdateDetail: "Opened by patient",
     auditLog: [
       {
         id: "aud-5-1",
@@ -1087,26 +1086,26 @@ export const INITIAL_DELIVERIES: DeliveryRecord[] = [
 export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: "not-1",
-    title: "Abnormal CBC result awaiting review",
-    message: "Rohan Deshmukh (AMG-RPT-4021) has Hemoglobin 11.4 g/dL and WBC 12.4 ×10³/µL.",
+    title: "CBC report ready for review",
+    message: "Rohan Deshmukh (AMG-RPT-4021) — 2 values outside range.",
     timestamp: "12 min ago",
     read: false,
-    severity: "urgent",
+    severity: "info",
     reportId: "rpt-1",
   },
   {
     id: "not-2",
-    title: "OCR extraction verification required",
-    message: "Priya Nair (AMG-RPT-4022) has 2 scanned lipid fields below 80% confidence.",
+    title: "Lipid profile needs confirmation",
+    message: "Priya Nair (AMG-RPT-4022) — 2 fields to verify.",
     timestamp: "38 min ago",
     read: false,
-    severity: "warning",
+    severity: "info",
     reportId: "rpt-2",
   },
   {
     id: "not-3",
-    title: "Explanation ready for sign-off",
-    message: "Vikram Patel (AMG-RPT-4023) Thyroid Profile explanation is awaiting approval.",
+    title: "Thyroid report awaiting approval",
+    message: "Vikram Patel (AMG-RPT-4023) — ready for sign-off.",
     timestamp: "1 hr ago",
     read: false,
     severity: "info",

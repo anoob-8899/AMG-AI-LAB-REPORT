@@ -65,11 +65,7 @@ export function MiniLabPdfPreview({ report, onClick }: MiniLabPdfPreviewProps) {
                 <span className="truncate text-[#495754]">{t.testName}</span>
                 <span
                   className={`shrink-0 font-semibold ${
-                    t.classification === "critical_urgent"
-                      ? "text-[#BF6652]"
-                      : isFlagged
-                        ? "text-[#B88930]"
-                        : "text-[#202928]"
+                    isFlagged ? "text-[#123C40]" : "text-[#495754]"
                   }`}
                 >
                   {t.resultValue}

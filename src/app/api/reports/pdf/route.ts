@@ -5,6 +5,11 @@ import {
   generateExplainedLabPdf,
   generateOriginalLabPdf,
 } from "@/lib/pdf-generator";
+import {
+  assertDemoDataIsolation,
+  EnvConfigError,
+  sanitizeErrorMessage,
+} from "@/lib/env";
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,6 +22,11 @@ export async function POST(req: NextRequest) {
     if (!body.report) {
       return NextResponse.json({ error: "Report payload required." }, { status: 400 });
     }
+
+    assertDemoDataIsolation({
+      isDemoData: body.report.isDemoData,
+      context: "PDF generation",
+    });
 
     const settings = body.settings || DEFAULT_LAB_SETTINGS;
     const pdfBytes =
@@ -37,9 +47,10 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (err) {
+    const status = err instanceof EnvConfigError ? err.statusCode : 500;
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "PDF generation error" },
-      { status: 500 }
+      { error: sanitizeErrorMessage(err, "PDF generation error") },
+      { status }
     );
   }
 }

@@ -175,9 +175,6 @@ export function PatientsView({ onOpenReport }: PatientsViewProps) {
           <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-[#202928]">
             Patients
           </h1>
-          <p className="text-[12px] text-[#64736F]">
-            Manage patient records, report histories, and digital delivery consent (Demonstration Data).
-          </p>
         </div>
         <button
           type="button"
@@ -319,7 +316,7 @@ export function PatientsView({ onOpenReport }: PatientsViewProps) {
                       onChange={() => toggleConsentFlag("aiExplanationConsent")}
                       className="rounded border-[#C8D3D0] text-[#388E83] focus:ring-[#388E83]"
                     />
-                    AI-Assisted Explanation Consent
+                    Simplified Summary Consent
                   </label>
                 </div>
 
@@ -420,7 +417,7 @@ export function PatientsView({ onOpenReport }: PatientsViewProps) {
                       </div>
                       <div className="flex items-center gap-2 text-[11px]">
                         <span className="rounded bg-[#E5EEEB] px-2 py-0.5 font-medium text-[#2A736A]">
-                          {d.isSimulated ? "Simulated" : d.status}
+                          {d.status === "revoked" ? "Revoked" : "Sent"}
                         </span>
                         {d.viewedAt && (
                           <span className="inline-flex items-center gap-1 text-[#388E83]">
@@ -456,7 +453,7 @@ export function PatientsView({ onOpenReport }: PatientsViewProps) {
             </div>
             <form onSubmit={handleSave} className="mt-4 space-y-3 text-[12.5px]">
               {formError && (
-                <div className="rounded-[8px] bg-[#FDF4F2] px-3 py-2 text-[12px] text-[#BF6652]">
+                <div className="rounded-[8px] border border-[#DCE3E0] bg-[#F0F2F1] px-3 py-2 text-[12px] text-[#202928]">
                   {formError}
                 </div>
               )}

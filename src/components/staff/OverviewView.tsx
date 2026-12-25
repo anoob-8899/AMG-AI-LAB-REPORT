@@ -4,8 +4,8 @@ import React from "react";
 import {
   ClipboardCheck,
   FileCheck2,
+  FileText,
   Send,
-  Sparkles,
   Upload,
   FileSearch,
 } from "lucide-react";
@@ -105,12 +105,7 @@ export function OverviewView({
     (r) => r.status === "Approved" || r.status === "Ready to Send"
   ).length;
 
-  const statusDotColor =
-    selectedReport?.status === "Verification Required"
-      ? "#D5AE63"
-      : selectedReport?.status === "Awaiting Review"
-        ? "#388E83"
-        : "#388E83";
+  const statusDotColor = "#388E83";
 
   const formatShortDate = (iso: string) => {
     const d = new Date(iso + "T00:00:00");
@@ -138,9 +133,6 @@ export function OverviewView({
                   <h1 className="text-[22px] font-semibold leading-tight tracking-[-0.02em] text-[#202928]">
                     {selectedReport.patientName}
                   </h1>
-                  <span className="rounded bg-[#E5EEEB] px-1.5 py-0.5 text-[10px] font-medium text-[#2A736A]">
-                    DEMO
-                  </span>
                 </div>
 
                 <p className="mt-1 text-[12.5px] text-[#64736F]">
@@ -273,10 +265,10 @@ export function OverviewView({
 
       {/* ================= MIDDLE ROW (4 CARDS) ================= */}
       <div className="grid grid-cols-1 gap-[16px] md:grid-cols-2 xl:grid-cols-[0.98fr_0.92fr_1.06fr_1.68fr]">
-        {/* Card 1: Review Alerts */}
+        {/* Card 1: Needs Attention */}
         <section className="amg-card p-[18px]">
           <h2 className="text-[14.5px] font-semibold tracking-[-0.01em] text-[#202928]">
-            Review Alerts
+            Action Queue
           </h2>
 
           <div className="mt-3.5 space-y-3">
@@ -285,10 +277,10 @@ export function OverviewView({
               onClick={() => abnormalAlertReport && onOpenReview(abnormalAlertReport.id)}
               className="flex w-full items-start gap-2.5 rounded-[6px] text-left transition-colors hover:bg-[#EEF2F0]/70"
             >
-              <span className="mt-0.5 h-[26px] w-[3.5px] shrink-0 rounded-full bg-[#BF6652]" />
+              <span className="mt-0.5 h-[26px] w-[3px] shrink-0 rounded-full bg-[#123C40]" />
               <div className="min-w-0">
                 <div className="text-[12.5px] font-medium leading-tight text-[#202928]">
-                  Abnormal result review
+                  Review results
                 </div>
                 <div className="mt-0.5 truncate text-[11px] text-[#64736F]">
                   {abnormalAlertReport?.patientName}
@@ -303,10 +295,10 @@ export function OverviewView({
               }
               className="flex w-full items-start gap-2.5 rounded-[6px] text-left transition-colors hover:bg-[#EEF2F0]/70"
             >
-              <span className="mt-0.5 h-[26px] w-[3.5px] shrink-0 rounded-full bg-[#D5AE63]" />
+              <span className="mt-0.5 h-[26px] w-[3px] shrink-0 rounded-full bg-[#388E83]" />
               <div className="min-w-0">
                 <div className="text-[12.5px] font-medium leading-tight text-[#202928]">
-                  Extraction verification
+                  Confirm values
                 </div>
                 <div className="mt-0.5 truncate text-[11px] text-[#64736F]">
                   {verificationAlertReport?.patientName}
@@ -319,10 +311,10 @@ export function OverviewView({
               onClick={() => approvalAlertReport && onOpenReview(approvalAlertReport.id)}
               className="flex w-full items-start gap-2.5 rounded-[6px] text-left transition-colors hover:bg-[#EEF2F0]/70"
             >
-              <span className="mt-0.5 h-[26px] w-[3.5px] shrink-0 rounded-full bg-[#DFBE6F]" />
+              <span className="mt-0.5 h-[26px] w-[3px] shrink-0 rounded-full bg-[#7CA9A3]" />
               <div className="min-w-0">
                 <div className="text-[12.5px] font-medium leading-tight text-[#202928]">
-                  Pending approval
+                  Approve report
                 </div>
                 <div className="mt-0.5 truncate text-[11px] text-[#64736F]">
                   {approvalAlertReport?.patientName}
@@ -370,7 +362,7 @@ export function OverviewView({
               </div>
               <div className="h-[3.5px] w-[56px] overflow-hidden rounded-full bg-[#E5EAE8]">
                 <div
-                  className="h-full rounded-full bg-[#D5AE63]"
+                  className="h-full rounded-full bg-[#5F9B93]"
                   style={{ width: `${Math.min(100, Math.max(25, (reviewCount / totalCount) * 100))}%` }}
                 />
               </div>
@@ -385,7 +377,7 @@ export function OverviewView({
               </div>
               <div className="h-[3.5px] w-[56px] overflow-hidden rounded-full bg-[#E5EAE8]">
                 <div
-                  className="h-full rounded-full bg-[#BF6652]"
+                  className="h-full rounded-full bg-[#9AB5B0]"
                   style={{ width: `${Math.min(100, Math.max(18, (pendingCount / totalCount) * 100))}%` }}
                 />
               </div>
@@ -448,8 +440,8 @@ export function OverviewView({
               onClick={() => selectedReport && onQuickExplain(selectedReport.id)}
               className="flex items-center gap-2 rounded-[8px] bg-[#E5EEEB] px-2.5 py-3 text-left text-[11.5px] font-medium whitespace-nowrap text-[#202928] transition-colors hover:bg-[#D9E7E3]"
             >
-              <Sparkles className="h-[15px] w-[15px] shrink-0 text-[#2A736A]" strokeWidth={1.65} />
-              <span>Explain Report</span>
+              <FileText className="h-[15px] w-[15px] shrink-0 text-[#2A736A]" strokeWidth={1.65} />
+              <span>Create Summary</span>
             </button>
 
             <button
@@ -500,7 +492,7 @@ export function OverviewView({
               </div>
 
               <div className="flex items-center gap-3">
-                <span className="w-[82px] shrink-0 text-[#DCEAE8]">AI Explained</span>
+                <span className="w-[82px] shrink-0 text-[#DCEAE8]">Summarized</span>
                 <div className="h-[3.5px] flex-1 overflow-hidden rounded-full bg-white/15">
                   <div
                     className="h-full rounded-full bg-[#9ED2CC]"

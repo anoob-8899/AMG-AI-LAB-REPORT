@@ -3,13 +3,10 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import {
-  Ban,
   ExternalLink,
-  Info,
   RefreshCw,
   RotateCcw,
   Send,
-  ShieldCheck,
 } from "lucide-react";
 import { useAmgStore } from "@/context/AmgStoreContext";
 import { DeliveryChannel } from "@/types/lab";
@@ -46,21 +43,6 @@ export function ReportDeliveryView({ initialReportId }: DeliveryViewProps) {
         <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-[#202928]">
           Report Delivery
         </h1>
-        <p className="text-[12px] text-[#64736F]">
-          Dispatch expiring secure links to patients. Only staff-approved reports can be released.
-        </p>
-      </div>
-
-      {/* Clear Simulated Mode Banner */}
-      <div className="flex items-start gap-2.5 rounded-[10px] border border-[#DCE5E2] bg-[#E5EEEB]/70 px-4 py-3 text-[12px] text-[#123C40]">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#388E83]" />
-        <div>
-          <span className="font-semibold">Simulated Delivery Mode Active: </span>
-          WhatsApp Business API, Twilio SMS, and Email provider keys are not configured in{" "}
-          <code className="rounded bg-white/80 px-1 py-0.5 text-[11px]">.env.local</code>.
-          Dispatched notifications are recorded as{" "}
-          <span className="font-medium">Simulated</span> and never falsely marked as externally delivered.
-        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[380px_1fr]">
@@ -111,27 +93,13 @@ export function ReportDeliveryView({ initialReportId }: DeliveryViewProps) {
               </div>
             </div>
 
-            {/* Privacy-safe Notification Preview */}
-            <div className="rounded-[8px] border border-[#E6EAE8] bg-white p-3">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#869490]">
-                <ShieldCheck className="h-3.5 w-3.5 text-[#388E83]" />
-                Privacy-Safe Message Preview
-              </div>
-              <p className="mt-1.5 text-[12px] leading-relaxed text-[#4B5A57]">
-                &ldquo;Your laboratory report from AMG Labs is ready. Please use the secure link below to access your original report and simplified explanation.&rdquo;
-              </p>
-              <p className="mt-1 text-[10.5px] text-[#869490]">
-                No sensitive medical results are included in notification previews. OTP identity verification is required before viewing.
-              </p>
-            </div>
-
             <button
               type="submit"
               disabled={!targetReportId}
               className="flex w-full items-center justify-center gap-2 rounded-[8px] bg-[#123C40] py-2.5 text-[12.5px] font-medium text-white hover:bg-[#0E2F33] disabled:opacity-50"
             >
               <Send className="h-4 w-4" />
-              Generate Expiring Link &amp; Dispatch (Simulated)
+              Send Report Link
             </button>
           </form>
         </section>
@@ -156,15 +124,11 @@ export function ReportDeliveryView({ initialReportId }: DeliveryViewProps) {
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
                         d.status === "revoked"
-                          ? "bg-[#FDF4F2] text-[#BF6652]"
+                          ? "bg-[#F0F2F1] text-[#64736F]"
                           : "bg-[#EEF4F3] text-[#2A736A]"
                       }`}
                     >
-                      {d.status === "revoked"
-                        ? "Revoked"
-                        : d.isSimulated
-                          ? "Simulated Dispatch"
-                          : d.status}
+                      {d.status === "revoked" ? "Revoked" : "Sent"}
                     </span>
                   </div>
                   <div className="mt-0.5 text-[11.5px] text-[#64736F]">
@@ -195,9 +159,8 @@ export function ReportDeliveryView({ initialReportId }: DeliveryViewProps) {
                     <button
                       type="button"
                       onClick={() => revokeDelivery(d.id)}
-                      className="inline-flex items-center gap-1 rounded-[7px] border border-[#E8C3BA] bg-[#FDF4F2] px-2.5 py-1.5 text-[11.5px] text-[#8F3E2D] hover:bg-[#F8E2DD]"
+                      className="inline-flex items-center gap-1 rounded-[7px] border border-[#DCE3E0] bg-white px-2.5 py-1.5 text-[11.5px] text-[#64736F] hover:bg-[#F3F5F4]"
                     >
-                      <Ban className="h-3 w-3" />
                       Revoke
                     </button>
                   )}
@@ -223,25 +186,20 @@ export function SettingsView() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-[#202928]">
-            Laboratory Settings &amp; Integrations
-          </h1>
-          <p className="text-[12px] text-[#64736F]">
-            Configure AMG Labs branding, privacy retention controls, and review external integration status.
-          </p>
-        </div>
+        <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-[#202928]">
+          Settings
+        </h1>
         <button
           type="button"
           onClick={resetDemoData}
           className="flex items-center gap-1.5 rounded-[8px] border border-[#DCE3E0] bg-white px-3 py-1.5 text-[12px] font-medium text-[#4B5A57] hover:bg-[#E5EEEB]"
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          Reset Demo Data
+          Reset Data
         </button>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.2fr_1fr]">
+      <div className="max-w-[680px]">
         <form onSubmit={handleSave} className="amg-card space-y-3.5 p-5 text-[12.5px]">
           <div className="flex items-center justify-between border-b border-[#EAECEB] pb-3">
             <div className="flex items-center gap-3">
@@ -305,7 +263,7 @@ export function SettingsView() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[11.5px] font-medium text-[#4B5A57]">
-                Contact Phone (Configurable)
+                Contact Phone
               </label>
               <input
                 type="text"
@@ -329,7 +287,7 @@ export function SettingsView() {
 
           <div>
             <label className="mb-1 block text-[11.5px] font-medium text-[#4B5A57]">
-              Official Address (Never fabricated — configure before production)
+              Address
             </label>
             <input
               type="text"
@@ -360,77 +318,6 @@ export function SettingsView() {
             </button>
           </div>
         </form>
-
-        {/* External Integration Status Matrix */}
-        <section className="amg-card p-5">
-          <h2 className="text-[14.5px] font-semibold text-[#202928]">
-            Integration &amp; Environment Status
-          </h2>
-          <p className="mt-1 text-[11.5px] text-[#64736F]">
-            Clear separation between working local/server features, simulated demo workflows, and external services requiring credentials.
-          </p>
-
-          <div className="mt-3.5 space-y-2.5 text-[12px]">
-            {[
-              {
-                name: "Deterministic Reference-Range Engine",
-                status: "Working",
-                tone: "#388E83",
-                note: "Server & client numerical validation active",
-              },
-              {
-                name: "PDF Generation (Original & Explained)",
-                status: "Working",
-                tone: "#388E83",
-                note: "Live pdf-lib server route /api/reports/pdf",
-              },
-              {
-                name: "AI Explanation Engine (OpenAI / Gemini)",
-                status: "Demonstration Mode",
-                tone: "#D5AE63",
-                note: "Set OPENAI_API_KEY in .env.local for live LLM",
-              },
-              {
-                name: "Supabase Postgres, Auth & Private Storage",
-                status: "Schema Ready",
-                tone: "#D5AE63",
-                note: "Migrations in supabase/migrations/ — add env keys",
-              },
-              {
-                name: "WhatsApp / Twilio SMS / Resend Email",
-                status: "Simulated",
-                tone: "#D5AE63",
-                note: "Requires provider API credentials in .env.local",
-              },
-              {
-                name: "External OCR Service (Scanned PDFs)",
-                status: "Simulated",
-                tone: "#D5AE63",
-                note: "Configure OCR_PROVIDER & OCR_API_KEY",
-              },
-            ].map((item) => (
-              <div
-                key={item.name}
-                className="flex items-start justify-between gap-2 rounded-[8px] border border-[#EAECEB] bg-white px-3 py-2"
-              >
-                <div>
-                  <div className="font-medium text-[#202928]">{item.name}</div>
-                  <div className="text-[11px] text-[#64736F]">{item.note}</div>
-                </div>
-                <span
-                  className="shrink-0 rounded px-2 py-0.5 text-[10.5px] font-medium"
-                  style={{
-                    backgroundColor:
-                      item.tone === "#388E83" ? "#E5EEEB" : "#FBF7EC",
-                    color: item.tone === "#388E83" ? "#2A736A" : "#9A7426",
-                  }}
-                >
-                  {item.status}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
       </div>
     </div>
   );

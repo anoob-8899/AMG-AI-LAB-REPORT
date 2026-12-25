@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ArrowLeft, CheckCircle2, Info } from "lucide-react";
+import { ArrowLeft, CheckCircle2 } from "lucide-react";
 import { ExtractedTestResult, LabReport, LabSettings } from "@/types/lab";
 import { classificationLabel } from "@/lib/reference-range";
 
@@ -71,11 +71,7 @@ function ReferenceRangeBar({ test }: { test: ExtractedTestResult }) {
   );
 
   const markerColor =
-    classification === "within_range"
-      ? "#388E83"
-      : classification === "critical_urgent"
-        ? "#BF6652"
-        : "#D5AE63";
+    classification === "within_range" ? "#388E83" : "#123C40";
 
   return (
     <div className="mt-4 rounded-[10px] border border-[#E6EAE8] bg-white p-3.5">
@@ -126,11 +122,9 @@ export function TestExplanationSheet({
   const statusColor =
     test.classification === "within_range"
       ? "#388E83"
-      : test.classification === "critical_urgent"
-        ? "#BF6652"
-        : test.classification === "unclassified"
-          ? "#869490"
-          : "#D5AE63";
+      : test.classification === "unclassified"
+        ? "#869490"
+        : "#123C40";
 
   return (
     <div className="space-y-4 pb-6">
@@ -202,39 +196,25 @@ export function TestExplanationSheet({
             </p>
           </div>
 
-          <div className="py-3.5">
+          <div className="pt-3.5">
             <h2 className="text-[13px] font-semibold text-[#123C40]">
-              What should you discuss with your doctor?
+              Next Step
             </h2>
             <p className="mt-1.5 leading-relaxed text-[#465552]">
               {test.explanation.doctorDiscussion}
             </p>
           </div>
-
-          <div className="pt-3.5">
-            <h2 className="text-[12px] font-semibold text-[#64736F]">
-              Important Limitations
-            </h2>
-            <p className="mt-1 text-[12px] leading-relaxed text-[#64736F]">
-              {test.explanation.limitations}
-            </p>
-          </div>
         </section>
       )}
 
-      {/* Laboratory Review Status & Disclaimer */}
-      <section className="rounded-[12px] border border-[#DCE5E2] bg-[#E5EEEB]/65 p-3.5 text-[11.5px] text-[#202928]">
-        <div className="flex items-center gap-1.5 font-semibold text-[#123C40]">
-          <CheckCircle2 className="h-3.5 w-3.5 text-[#388E83]" />
-          {report.reviewerName
-            ? `Reviewed & Approved by ${report.reviewerName}`
-            : `Laboratory Status: ${report.status}`}
-        </div>
-        <div className="mt-2 flex items-start gap-1.5 text-[11px] leading-relaxed text-[#4B5A57]">
-          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#64736F]" />
-          <span>{settings.medicalDisclaimer}</span>
-        </div>
-      </section>
+      {/* Footer Note */}
+      <div className="flex items-center gap-1.5 px-1 text-[11.5px] text-[#64736F]">
+        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#388E83]" />
+        <span>
+          {report.reviewerName ? `Reviewed by ${report.reviewerName} · ` : ""}
+          {settings.medicalDisclaimer}
+        </span>
+      </div>
     </div>
   );
 }

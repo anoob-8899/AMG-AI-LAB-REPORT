@@ -120,6 +120,9 @@ export interface ExtractedTestResult {
   labFlag?: "H" | "L" | "CRITICAL" | "ABNORMAL" | "NORMAL" | null;
   labNotes?: string;
   extractionConfidence: number; // 0 to 1
+  ocrConfidence?: number; // 0 to 1 when extracted via OCR
+  sourcePage?: number; // 1-based page index in original PDF
+  unreadableFlag?: boolean;
   needsVerification: boolean;
   verifiedByStaff: boolean;
   classification: ResultClassification;
@@ -156,6 +159,48 @@ export interface DeliveryRecord {
   otpVerified: boolean;
 }
 
+export interface ExtractedPatientMetadata {
+  patientName?: string;
+  patientId?: string;
+  age?: number;
+  sex?: "Male" | "Female" | "Other";
+  reportDate?: string;
+  reportNumber?: string;
+}
+
+export interface PatientIdentityCheck {
+  matched: boolean;
+  nameMatch: boolean;
+  idMatch: boolean;
+  ageMatch: boolean;
+  sexMatch: boolean;
+  extractedName?: string;
+  extractedId?: string;
+  extractedAge?: number;
+  extractedSex?: string;
+  mismatches: string[];
+}
+
+export interface ReportExtractionMetadata {
+  pageCount: number;
+  digitalPages: number[];
+  ocrPages: number[];
+  processingTimeMs: number;
+  ocrTimeMs: number;
+  geminiStructuringUsed: boolean;
+  geminiTokens?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    estimatedCostUsd: number;
+    durationMs: number;
+    model: string;
+  };
+  promptInjectionDetected?: boolean;
+  rejectedHallucinations?: string[];
+  warnings?: string[];
+}
+
 export interface LabReport {
   id: string;
   reportCode: string; // e.g., AMG-RPT-4021
@@ -170,7 +215,10 @@ export interface LabReport {
     | "Thyroid Profile"
     | "Liver Function Test"
     | "Kidney Function Test"
-    | "Blood Glucose";
+    | "Blood Glucose"
+    | "Urine Analysis"
+    | "Vitamin Tests"
+    | "General Laboratory Panel";
   reportTitle: string;
   reportDate: string; // ISO date
   queueTime: string; // e.g., "09:00"
@@ -178,8 +226,13 @@ export interface LabReport {
   originalFileName: string;
   fileHash: string;
   isScannedPdf: boolean;
-  extractionMethod: "pdf-text" | "ocr" | "demo-seed";
+  extractionMethod: "pdf-text" | "ocr" | "hybrid" | "demo-seed";
   overallExtractionConfidence: number;
+  pageCount?: number;
+  extractedPatientMetadata?: ExtractedPatientMetadata;
+  patientIdentityVerified?: boolean;
+  patientIdentityCheck?: PatientIdentityCheck;
+  extractionMetadata?: ReportExtractionMetadata;
   laboratoryNotes?: string;
   tests: ExtractedTestResult[];
   aiSummary?: string;

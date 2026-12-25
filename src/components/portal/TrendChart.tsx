@@ -32,7 +32,7 @@ export function TrendChart({
   if (points.length < 2) {
     return (
       <div className="amg-card p-4 text-[12px] text-[#64736F]">
-        At least two compatible historical measurements (matching test, unit, and methodology) are required to chart a trend for {testName}.
+        Need at least two past results to chart {testName}.
       </div>
     );
   }
@@ -67,12 +67,9 @@ export function TrendChart({
         <div>
           <h3 className="text-[14px] font-semibold text-[#202928]">{testName}</h3>
           <p className="text-[11px] text-[#64736F]">
-            Unit: {unit} &middot; Method: {methodology}
+            {unit} &middot; {methodology}
           </p>
         </div>
-        <span className="rounded bg-[#E5EEEB] px-2 py-0.5 text-[10.5px] font-medium text-[#2A736A]">
-          Compatible series
-        </span>
       </div>
 
       <svg

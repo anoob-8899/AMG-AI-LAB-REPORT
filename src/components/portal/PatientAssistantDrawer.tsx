@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Loader2, MessageSquare, Send, Sparkles, X } from "lucide-react";
+import { Loader2, MessageSquare, Send, X } from "lucide-react";
 import { LabReport } from "@/types/lab";
 
 interface PatientAssistantDrawerProps {
@@ -27,7 +27,7 @@ export function PatientAssistantDrawer({
     {
       id: "welcome",
       role: "assistant",
-      text: `Hello ${report.patientName.split(" ")[0]}. I can help explain the markers in your reviewed ${report.reportTitle}. I do not diagnose or prescribe — please consult your doctor for medical decisions.`,
+      text: `Hi ${report.patientName.split(" ")[0]}. Ask any question about your ${report.reportTitle}.`,
     },
   ]);
 
@@ -90,11 +90,11 @@ export function PatientAssistantDrawer({
         {/* Header */}
         <div className="flex items-center justify-between rounded-t-[16px] bg-[#123C40] px-4 py-3 text-white sm:rounded-t-[14px]">
           <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#A8D5D0]" strokeWidth={1.75} />
+            <MessageSquare className="h-4 w-4 text-[#A8D5D0]" strokeWidth={1.75} />
             <div>
-              <div className="text-[13.5px] font-semibold">Report Assistant</div>
+              <div className="text-[13.5px] font-semibold">Report Help</div>
               <div className="text-[10.5px] text-[#A8D5D0]">
-                Bounded to your reviewed {report.reportCode}
+                {report.reportCode}
               </div>
             </div>
           </div>

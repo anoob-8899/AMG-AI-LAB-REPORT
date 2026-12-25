@@ -16,7 +16,6 @@ import {
   Search,
   Share2,
   ShieldCheck,
-  Sparkles,
   User,
 } from "lucide-react";
 import { useAmgStore } from "@/context/AmgStoreContext";
@@ -47,6 +46,19 @@ export default function PatientPortalPage() {
   const [otpVerified, setOtpVerified] = useState<boolean>(false);
   const [otpInput, setOtpInput] = useState<string>("482910");
   const [otpError, setOtpError] = useState<string>("");
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(true);
+
+  React.useEffect(() => {
+    fetch("/api/auth/session", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data && typeof data.demoMode === "boolean") {
+          setIsDemoMode(data.demoMode);
+          if (!data.demoMode) setOtpInput("");
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const [tab, setTab] = useState<PortalTab>("home");
   const [activeReportId, setActiveReportId] = useState<string>("");
@@ -75,6 +87,10 @@ export default function PatientPortalPage() {
 
   const handleVerifyOtp = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isDemoMode) {
+      setOtpError("Live patient access requires verified server authentication. Demonstration OTPs are disabled.");
+      return;
+    }
     if (otpInput.trim() !== "482910") {
       setOtpError("Invalid verification code. Use demo code 482910.");
       return;
@@ -181,18 +197,17 @@ export default function PatientPortalPage() {
               <Lock className="h-4 w-4 text-[#388E83]" strokeWidth={1.75} />
               Verify Your Identity
             </div>
-            <p className="mt-1.5 text-[12px] leading-relaxed text-[#64736F]">
-              To protect your medical privacy, enter the 6-digit verification code sent to{" "}
+            <p className="mt-1.5 text-[12px] text-[#64736F]">
+              Enter the code sent to{" "}
               <span className="font-medium text-[#202928]">
                 {patient?.phone.replace(/\d(?=\d{4})/g, "•")}
               </span>
-              .
             </p>
 
             <form onSubmit={handleVerifyOtp} className="mt-4 space-y-3">
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-[#4B5A57]">
-                  6-Digit Verification Code (Demo OTP: 482910)
+                  Verification Code (482910)
                 </label>
                 <input
                   type="text"
@@ -205,7 +220,7 @@ export default function PatientPortalPage() {
               </div>
 
               {otpError && (
-                <div className="rounded-[8px] bg-[#FDF4F2] px-3 py-2 text-[11.5px] text-[#BF6652]">
+                <div className="rounded-[8px] bg-[#F0F2F1] px-3 py-2 text-[11.5px] text-[#202928]">
                   {otpError}
                 </div>
               )}
@@ -214,13 +229,13 @@ export default function PatientPortalPage() {
                 type="submit"
                 className="w-full rounded-[8px] bg-[#123C40] py-2.5 text-[13px] font-medium text-white hover:bg-[#0E2F33]"
               >
-                Verify &amp; Access My Report
+                Open My Report
               </button>
             </form>
 
             <div className="mt-4 border-t border-[#EAECEB] pt-3 text-[11px] text-[#64736F]">
               <div className="mb-1.5 font-medium text-[#4B5A57]">
-                Demo Patient Selector:
+                Patient
               </div>
               <select
                 value={activePatientId}
@@ -347,7 +362,7 @@ export default function PatientPortalPage() {
                       {patient.fullName}
                     </h1>
                     <div className="text-[11px] text-[#869490]">
-                      ID: {patient.patientCode} &middot; Demo Data
+                      {patient.patientCode}
                     </div>
                   </div>
                 </div>
@@ -388,7 +403,7 @@ export default function PatientPortalPage() {
                     <div className="mt-1 text-[10.5px] text-[#64736F]">Within Range</div>
                   </div>
                   <div>
-                    <div className="text-[18px] font-semibold leading-none text-[#B88930]">
+                    <div className="text-[18px] font-semibold leading-none text-[#123C40]">
                       {outsideCount}
                     </div>
                     <div className="mt-1 text-[10.5px] text-[#64736F]">Outside Range</div>
@@ -411,7 +426,7 @@ export default function PatientPortalPage() {
                   )}
                   {outsideCount > 0 && (
                     <div
-                      className="h-full bg-[#D5AE63]"
+                      className="h-full bg-[#123C40]"
                       style={{ width: `${(outsideCount / totalCount) * 100}%` }}
                     />
                   )}
@@ -424,16 +439,13 @@ export default function PatientPortalPage() {
                 </div>
               </section>
 
-              {/* Your Report, Simplified (Dark Teal Card matching desktop bottom panel) */}
+              {/* Report Summary */}
               <section className="rounded-[12px] bg-[#123C40] p-4 text-white shadow-card">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-[#A8D5D0]" strokeWidth={1.65} />
-                  <h2 className="text-[14px] font-semibold text-white">
-                    Your Report, Simplified
-                  </h2>
-                </div>
+                <h2 className="text-[14px] font-semibold text-white">
+                  Report Summary
+                </h2>
 
-                <p className="mt-2.5 text-[12.5px] leading-relaxed text-[#EBF4F3]">
+                <p className="mt-2 text-[12.5px] leading-relaxed text-[#EBF4F3]">
                   {activeReport.aiSummary}
                 </p>
 
@@ -441,7 +453,7 @@ export default function PatientPortalPage() {
                   <span>
                     {activeReport.reviewerName
                       ? `Reviewed by ${activeReport.reviewerName}`
-                      : "Laboratory Reviewed"}
+                      : "Reviewed"}
                   </span>
                   <button
                     type="button"
@@ -449,7 +461,7 @@ export default function PatientPortalPage() {
                     className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20"
                   >
                     <MessageSquare className="h-3 w-3" />
-                    Ask Assistant
+                    Ask a Question
                   </button>
                 </div>
               </section>
@@ -468,11 +480,9 @@ export default function PatientPortalPage() {
                     const barColor =
                       test.classification === "within_range"
                         ? "#388E83"
-                        : test.classification === "critical_urgent"
-                          ? "#BF6652"
-                          : test.classification === "unclassified"
-                            ? "#9AA7A3"
-                            : "#D5AE63";
+                        : test.classification === "unclassified"
+                          ? "#9AA7A3"
+                          : "#123C40";
 
                     return (
                       <button
@@ -581,14 +591,9 @@ export default function PatientPortalPage() {
             </div>
           ) : tab === "reports" ? (
             <div className="space-y-3.5 pb-4">
-              <div>
-                <h1 className="text-[17px] font-semibold text-[#202928]">
-                  Report History
-                </h1>
-                <p className="text-[11.5px] text-[#64736F]">
-                  Your authorized original and explained laboratory reports.
-                </p>
-              </div>
+              <h1 className="text-[17px] font-semibold text-[#202928]">
+                Report History
+              </h1>
 
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#869490]" />
@@ -646,14 +651,9 @@ export default function PatientPortalPage() {
             </div>
           ) : tab === "trends" ? (
             <div className="space-y-3.5 pb-4">
-              <div>
-                <h1 className="text-[17px] font-semibold text-[#202928]">
-                  Test Trends
-                </h1>
-                <p className="text-[11.5px] text-[#64736F]">
-                  Only results with matching test identity, units, and laboratory methodology are plotted together.
-                </p>
-              </div>
+              <h1 className="text-[17px] font-semibold text-[#202928]">
+                Test Trends
+              </h1>
 
               {compatibleTrends.length === 0 ? (
                 <div className="amg-card p-5 text-center text-[12.5px] text-[#64736F]">
@@ -711,11 +711,8 @@ export default function PatientPortalPage() {
 
               <section className="amg-card p-4 text-[12px]">
                 <div className="font-semibold text-[#202928]">
-                  Switch Demonstration Patient
+                  Switch Patient
                 </div>
-                <p className="mt-0.5 text-[11px] text-[#64736F]">
-                  Preview how patient isolation restricts access strictly to that patient&apos;s approved reports.
-                </p>
                 <select
                   value={activePatientId}
                   onChange={(e) => {

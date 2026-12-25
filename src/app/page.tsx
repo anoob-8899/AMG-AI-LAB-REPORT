@@ -55,7 +55,7 @@ export default function StaffDashboardPage() {
       applyGeneratedExplanation(report.id, json.data.summary, json.data.tests, json.mode);
       setReviewReportId(report.id);
     } catch {
-      showToast("Failed to generate AI explanation.", "error");
+      showToast("Could not create summary.", "info");
     }
   };
 

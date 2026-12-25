@@ -55,13 +55,8 @@ export function QueueAndReportsView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[18px] font-semibold tracking-[-0.01em] text-[#202928]">
-            {mode === "queue" ? "Report Processing Queue" : "Laboratory Reports"}
+            {mode === "queue" ? "Report Queue" : "Lab Reports"}
           </h1>
-          <p className="text-[12px] text-[#64736F]">
-            {mode === "queue"
-              ? "Track extraction, verification, AI explanation review, and patient release status."
-              : "All conventional PDFs and AMG Labs Smart Health Reports."}
-          </p>
         </div>
         <button
           type="button"
@@ -160,21 +155,7 @@ export function QueueAndReportsView({
                         </div>
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className="inline-block rounded px-2 py-0.5 text-[11px] font-medium"
-                          style={{
-                            backgroundColor:
-                              r.status === "Verification Required"
-                                ? "#FBF7EC"
-                                : r.status === "Awaiting Review"
-                                  ? "#EEF4F3"
-                                  : "#E5EEEB",
-                            color:
-                              r.status === "Verification Required"
-                                ? "#9A7426"
-                                : "#123C40",
-                          }}
-                        >
+                        <span className="inline-block rounded bg-[#E5EEEB] px-2 py-0.5 text-[11px] font-medium text-[#123C40]">
                           {r.status}
                         </span>
                       </td>

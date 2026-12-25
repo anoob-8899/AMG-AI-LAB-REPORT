@@ -297,7 +297,7 @@ export function StaffShell({
                 >
                   <Bell className="h-[18px] w-[18px]" strokeWidth={1.65} />
                   {unreadCount > 0 && (
-                    <span className="absolute right-1.5 top-1.5 h-[6px] w-[6px] rounded-full bg-[#BF6652]" />
+                    <span className="absolute right-1.5 top-1.5 h-[6px] w-[6px] rounded-full bg-[#388E83]" />
                   )}
                 </button>
 
@@ -305,7 +305,7 @@ export function StaffShell({
                   <div className="absolute right-0 top-10 z-40 w-[320px] rounded-[12px] border border-[#E2E7E5] bg-[#F8F9F8] p-3 shadow-subtle">
                     <div className="mb-2 flex items-center justify-between border-b border-[#EAECEB] pb-2">
                       <span className="text-[13px] font-semibold text-[#202928]">
-                        Laboratory Alerts
+                        Notifications
                       </span>
                       <button
                         type="button"
@@ -330,15 +330,7 @@ export function StaffShell({
                           }`}
                         >
                           <span
-                            className="mt-1 h-4 w-[3px] shrink-0 rounded-full"
-                            style={{
-                              backgroundColor:
-                                n.severity === "urgent"
-                                  ? "#BF6652"
-                                  : n.severity === "warning"
-                                    ? "#D5AE63"
-                                    : "#388E83",
-                            }}
+                            className="mt-1 h-4 w-[3px] shrink-0 rounded-full bg-[#388E83]"
                           />
                           <div className="min-w-0 flex-1">
                             <div className="text-[12px] font-medium text-[#202928]">
@@ -392,7 +384,7 @@ export function StaffShell({
                 {profileOpen && (
                   <div className="absolute right-0 top-11 z-40 w-[260px] rounded-[12px] border border-[#E2E7E5] bg-[#F8F9F8] p-2.5 shadow-subtle">
                     <div className="px-2 pb-2 text-[11px] font-medium uppercase tracking-wider text-[#869490]">
-                      Switch Staff Role (Demo RBAC)
+                      Switch Staff Profile
                     </div>
                     <div className="space-y-1">
                       {staffProfiles.map((staff) => (

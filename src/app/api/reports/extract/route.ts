@@ -1,110 +1,155 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
 import { ExtractedTestResult, LabReport } from "@/types/lab";
 import { classifyTestResult, parseReferenceRange } from "@/lib/reference-range";
+import { validatePdfFile } from "@/lib/storage";
+import { extractLaboratoryPdf, PdfProcessingError } from "@/lib/extraction";
+import {
+  EnvConfigError,
+  getServerEnv,
+  sanitizeErrorMessage,
+} from "@/lib/env";
+import { AuthError, requireStaffRole, STAFF_ROLES } from "@/lib/auth";
 
-const PANEL_TEMPLATES: Record<
-  LabReport["category"],
-  Array<{
-    testName: string;
-    testCode: string;
-    resultValue: string;
-    unit: string;
-    refText: string;
-    methodology: string;
-    labFlag?: "H" | "L" | "NORMAL" | null;
-  }>
-> = {
-  "Complete Blood Count": [
-    { testName: "Hemoglobin (Hb)", testCode: "HGB", resultValue: "12.8", unit: "g/dL", refText: "13.0 - 17.0", methodology: "SLS-Hemoglobin", labFlag: "L" },
-    { testName: "Total WBC Count", testCode: "WBC", resultValue: "7.4", unit: "×10³/µL", refText: "4.0 - 11.0", methodology: "Flow Cytometry", labFlag: "NORMAL" },
-    { testName: "Platelet Count", testCode: "PLT", resultValue: "265", unit: "×10³/µL", refText: "150 - 410", methodology: "Impedance", labFlag: "NORMAL" },
-    { testName: "Mean Corpuscular Volume (MCV)", testCode: "MCV", resultValue: "88.5", unit: "fL", refText: "80.0 - 100.0", methodology: "Calculated", labFlag: "NORMAL" },
-  ],
-  "Lipid Profile": [
-    { testName: "Total Cholesterol", testCode: "TC", resultValue: "212", unit: "mg/dL", refText: "< 200", methodology: "CHOD-PAP", labFlag: "H" },
-    { testName: "LDL Cholesterol (Direct)", testCode: "LDL", resultValue: "134", unit: "mg/dL", refText: "< 100", methodology: "Direct Enzymatic", labFlag: "H" },
-    { testName: "HDL Cholesterol", testCode: "HDL", resultValue: "54", unit: "mg/dL", refText: "> 40", methodology: "Direct Enzymatic", labFlag: "NORMAL" },
-    { testName: "Triglycerides", testCode: "TRIG", resultValue: "142", unit: "mg/dL", refText: "< 150", methodology: "GPO-PAP", labFlag: "NORMAL" },
-  ],
-  "Thyroid Profile": [
-    { testName: "TSH (Ultrasensitive)", testCode: "TSH", resultValue: "4.95", unit: "µIU/mL", refText: "0.40 - 4.20", methodology: "CLIA", labFlag: "H" },
-    { testName: "Free T4 (FT4)", testCode: "FT4", resultValue: "1.18", unit: "ng/dL", refText: "0.80 - 1.80", methodology: "CLIA", labFlag: "NORMAL" },
-    { testName: "Free T3 (FT3)", testCode: "FT3", resultValue: "3.12", unit: "pg/mL", refText: "2.30 - 4.20", methodology: "CLIA", labFlag: "NORMAL" },
-  ],
-  "Liver Function Test": [
-    { testName: "ALT (SGPT)", testCode: "ALT", resultValue: "44", unit: "U/L", refText: "7 - 35", methodology: "IFCC", labFlag: "H" },
-    { testName: "AST (SGOT)", testCode: "AST", resultValue: "31", unit: "U/L", refText: "8 - 33", methodology: "IFCC", labFlag: "NORMAL" },
-    { testName: "Total Bilirubin", testCode: "TBIL", resultValue: "0.9", unit: "mg/dL", refText: "0.2 - 1.2", methodology: "Diazo", labFlag: "NORMAL" },
-  ],
-  "Kidney Function Test": [
-    { testName: "Serum Creatinine", testCode: "CREAT", resultValue: "1.12", unit: "mg/dL", refText: "0.70 - 1.30", methodology: "Enzymatic", labFlag: "NORMAL" },
-    { testName: "Estimated GFR (eGFR)", testCode: "EGFR", resultValue: "74", unit: "mL/min/1.73m²", refText: ">= 60", methodology: "CKD-EPI 2021", labFlag: "NORMAL" },
-    { testName: "Serum Potassium", testCode: "K", resultValue: "4.2", unit: "mmol/L", refText: "3.5 - 5.1", methodology: "ISE Indirect", labFlag: "NORMAL" },
-  ],
-  "Blood Glucose": [
-    { testName: "HbA1c (Glycated Hemoglobin)", testCode: "HBA1C", resultValue: "6.1", unit: "%", refText: "< 5.7", methodology: "HPLC", labFlag: "H" },
-    { testName: "Fasting Blood Glucose", testCode: "FBG", resultValue: "108", unit: "mg/dL", refText: "70 - 99", methodology: "Hexokinase", labFlag: "H" },
-  ],
-};
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const VALID_CATEGORIES: LabReport["category"][] = [
+  "Complete Blood Count",
+  "Lipid Profile",
+  "Thyroid Profile",
+  "Liver Function Test",
+  "Kidney Function Test",
+  "Blood Glucose",
+  "Urine Analysis",
+  "Vitamin Tests",
+  "General Laboratory Panel",
+];
 
 export async function POST(req: NextRequest) {
   try {
+    const env = getServerEnv();
+
+    // In live mode (or when strictAuth is requested), require authenticated staff role
+    if (!env.DEMO_MODE || req.headers.get("x-require-staff-auth") === "true") {
+      await requireStaffRole(STAFF_ROLES);
+    }
+
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
-    const patientId = String(formData.get("patientId") || "pt-1");
-    const patientName = String(formData.get("patientName") || "Demo Patient");
-    const patientCode = String(formData.get("patientCode") || "AMG-PT-2099");
-    const patientAge = Number(formData.get("patientAge") || 45);
-    const patientSex = (String(formData.get("patientSex") || "Male") as
+    const patientId = String(formData.get("patientId") || "").trim();
+    const patientName = String(formData.get("patientName") || "Demo Patient").trim();
+    const patientCode = String(formData.get("patientCode") || "").trim();
+    const patientAge = Number(formData.get("patientAge") || 0);
+    const patientSex = (String(formData.get("patientSex") || "Other") as
       | "Male"
       | "Female"
       | "Other");
-    const category = (String(formData.get("category") || "Complete Blood Count") as LabReport["category"]);
-    const isScanned = String(formData.get("isScanned") || "false") === "true";
+    const categoryRaw = String(formData.get("category") || "Complete Blood Count");
+    const hintCategory = VALID_CATEGORIES.includes(categoryRaw as LabReport["category"])
+      ? (categoryRaw as LabReport["category"])
+      : "Complete Blood Count";
+    const forceOcr = String(formData.get("isScanned") || "false") === "true";
     const uploadedBy = String(formData.get("uploadedBy") || "Laboratory Staff");
+    const existingHashesRaw = String(formData.get("existingHashes") || "[]");
 
-    let fileHash = `sha256:${crypto.randomBytes(8).toString("hex")}`;
-    let fileName = `AMG_${category.replace(/\s+/g, "_")}_${Date.now()}.pdf`;
-
-    if (file && file.size > 0) {
-      if (file.size > 20 * 1024 * 1024) {
-        return NextResponse.json({ error: "PDF exceeds 20 MB limit." }, { status: 400 });
-      }
-      const bytes = Buffer.from(await file.arrayBuffer());
-      fileHash = `sha256:${crypto.createHash("sha256").update(bytes).digest("hex").slice(0, 16)}`;
-      fileName = file.name;
+    if (!file || file.size === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "A laboratory report PDF file is required. Simulated extraction is disabled.",
+        },
+        { status: 400 }
+      );
     }
 
-    const reportId = `rpt-${Date.now()}`;
-    const reportCode = `AMG-RPT-${Math.floor(4100 + Math.random() * 899)}`;
-    const template = PANEL_TEMPLATES[category] || PANEL_TEMPLATES["Complete Blood Count"];
+    const buffer = Buffer.from(await file.arrayBuffer());
+    const validation = validatePdfFile({
+      buffer,
+      fileName: file.name,
+      mimeType: file.type || undefined,
+    });
 
-    const tests: ExtractedTestResult[] = template.map((item, idx) => {
-      const refSpec = parseReferenceRange(item.refText, item.unit);
+    if (!validation.valid) {
+      return NextResponse.json({ error: validation.error }, { status: 400 });
+    }
+
+    // Check duplicate SHA-256 against caller-provided hashes for same patient
+    let existingHashes: string[] = [];
+    try {
+      const parsed = JSON.parse(existingHashesRaw);
+      if (Array.isArray(parsed)) {
+        existingHashes = parsed.map((h) => String(h));
+      }
+    } catch {
+      existingHashes = [];
+    }
+
+    const shortHash = `sha256:${validation.sha256.slice(0, 16)}`;
+    if (
+      existingHashes.includes(validation.sha256) ||
+      existingHashes.includes(shortHash)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Duplicate PDF detected: an identical laboratory PDF has already been uploaded for this patient.",
+          code: "DUPLICATE_PDF",
+          sha256: validation.sha256,
+        },
+        { status: 409 }
+      );
+    }
+
+    // Run real automatic PDF.js + Tesseract.js OCR + rule-based + optional Gemini structuring
+    const extracted = await extractLaboratoryPdf({
+      buffer,
+      forceOcr,
+      hintCategory,
+      selectedPatient: patientCode
+        ? {
+            fullName: patientName,
+            patientCode,
+            age: patientAge,
+            sex: patientSex,
+          }
+        : undefined,
+      isDemoData: env.DEMO_MODE,
+      allowGeminiStructuring: true,
+    });
+
+    const reportId = `rpt-${Date.now()}`;
+    const reportCode =
+      extracted.patientMetadata.reportNumber ||
+      `AMG-RPT-${Math.floor(4100 + Math.random() * 5800)}`;
+
+    // NEVER auto-approve: every test starts unverified and requires explicit staff confirmation
+    const tests: ExtractedTestResult[] = extracted.tests.map((item, idx) => {
+      const refSpec = parseReferenceRange(item.referenceRangeRaw, item.unit);
       const classification = classifyTestResult({
         resultValue: item.resultValue,
         referenceRange: refSpec,
         labFlag: item.labFlag ?? null,
       });
-      const lowConf = isScanned && idx === 1;
-      const numeric = Number(item.resultValue);
 
       return {
         id: `${reportId}-t-${idx + 1}`,
         reportId,
-        category,
+        category: item.category,
         testName: item.testName,
         testCode: item.testCode,
         methodology: item.methodology,
         resultValue: item.resultValue,
-        numericValue: Number.isNaN(numeric) ? undefined : numeric,
+        numericValue: item.numericValue,
         unit: item.unit,
         referenceRange: refSpec,
         labFlag: item.labFlag ?? null,
-        extractionConfidence: lowConf ? 0.74 : isScanned ? 0.91 : 0.98,
-        needsVerification: lowConf || isScanned,
-        verifiedByStaff: !lowConf && !isScanned,
+        labNotes: item.labNotes,
+        extractionConfidence: item.extractionConfidence,
+        ocrConfidence: item.ocrConfidence,
+        sourcePage: item.sourcePage,
+        unreadableFlag: item.unreadableFlag,
+        needsVerification: true,
+        verifiedByStaff: false,
         classification,
       };
     });
@@ -114,33 +159,53 @@ export async function POST(req: NextRequest) {
       now.getMinutes()
     ).padStart(2, "0")}`;
 
+    const reportDate =
+      extracted.patientMetadata.reportDate &&
+      /^\d{4}-\d{2}-\d{2}$/.test(extracted.patientMetadata.reportDate)
+        ? extracted.patientMetadata.reportDate
+        : now.toISOString().slice(0, 10);
+
+    const methodLabel =
+      extracted.extractionMethod === "hybrid"
+        ? `Hybrid PDF text + OCR (${extracted.extractionMetadata.digitalPages.length} text, ${extracted.extractionMetadata.ocrPages.length} OCR pages)`
+        : extracted.extractionMethod === "ocr"
+          ? `Local Tesseract.js OCR (${extracted.pageCount} page(s))`
+          : `Digital PDF.js text (${extracted.pageCount} page(s))`;
+
     const report: LabReport = {
       id: reportId,
       reportCode,
-      patientId,
+      patientId: patientId || "pt-1",
       patientName,
-      patientCode,
+      patientCode: patientCode || "AMG-PT-2099",
       patientAge,
       patientSex,
-      category,
-      reportTitle: `${category} Report`,
-      reportDate: now.toISOString().slice(0, 10),
+      category: extracted.detectedCategory,
+      reportTitle: `${extracted.detectedCategory} Report`,
+      reportDate,
       queueTime,
-      status: isScanned ? "Verification Required" : "Verified",
-      originalFileName: fileName,
-      fileHash,
-      isScannedPdf: isScanned,
-      extractionMethod: isScanned ? "ocr" : "pdf-text",
-      overallExtractionConfidence: isScanned ? 0.85 : 0.98,
+      // Always start in Verification Required — never auto-approved
+      status: "Verification Required",
+      originalFileName: validation.safeFileName,
+      fileHash: shortHash,
+      isScannedPdf: extracted.isScannedPdf,
+      extractionMethod: extracted.extractionMethod,
+      overallExtractionConfidence: extracted.overallConfidence,
+      pageCount: extracted.pageCount,
+      extractedPatientMetadata: extracted.patientMetadata,
+      patientIdentityVerified: false,
+      patientIdentityCheck: extracted.patientIdentityCheck,
+      extractionMetadata: extracted.extractionMetadata,
       laboratoryNotes:
-        "Original laboratory PDF archived separately without modification.",
+        extracted.warnings.length > 0
+          ? `Original PDF preserved unmodified. ${extracted.warnings.join(" ")}`
+          : `Original PDF preserved unmodified. Extracted via ${methodLabel}.`,
       tests,
-      latestUpdateTitle: isScanned
-        ? "OCR extraction verification required"
-        : "Extraction completed",
-      latestUpdateDetail: isScanned
-        ? "Low-confidence OCR fields flagged for staff verification"
-        : "Ready to generate AI explanation",
+      latestUpdateTitle: "Extraction verification required",
+      latestUpdateDetail:
+        extracted.patientIdentityCheck && !extracted.patientIdentityCheck.matched
+          ? "Patient identity mismatch detected — staff verification required"
+          : `${tests.length} marker(s) extracted via ${extracted.extractionMethod}; staff verification required`,
       auditLog: [
         {
           id: `aud-${Date.now()}`,
@@ -149,17 +214,49 @@ export async function POST(req: NextRequest) {
           actorName: uploadedBy,
           actorRole: "laboratory_staff",
           action: "Report Uploaded & Extracted",
-          details: `Stored ${fileName} (${fileHash}) and extracted ${tests.length} markers.`,
+          details: `Stored ${validation.safeFileName} (${shortHash}, ${extracted.pageCount}p) via ${methodLabel}. Extracted ${tests.length} test(s) in ${extracted.extractionMetadata.processingTimeMs}ms.`,
         },
       ],
-      isDemoData: true,
+      isDemoData: env.DEMO_MODE,
     };
 
-    return NextResponse.json({ report });
+    return NextResponse.json({
+      report,
+      sha256: validation.sha256,
+      extraction: {
+        pageCount: extracted.pageCount,
+        isScannedPdf: extracted.isScannedPdf,
+        extractionMethod: extracted.extractionMethod,
+        overallConfidence: extracted.overallConfidence,
+        patientMetadata: extracted.patientMetadata,
+        patientIdentityCheck: extracted.patientIdentityCheck,
+        extractionMetadata: extracted.extractionMetadata,
+        warnings: extracted.warnings,
+        promptInjectionDetected: extracted.promptInjectionDetected,
+        rejectedHallucinations: extracted.rejectedHallucinations,
+      },
+    });
   } catch (err) {
+    const status =
+      err instanceof PdfProcessingError
+        ? err.statusCode
+        : err instanceof AuthError
+          ? err.statusCode
+          : err instanceof EnvConfigError
+            ? err.statusCode
+            : 500;
+    const code =
+      err instanceof PdfProcessingError
+        ? err.code
+        : err instanceof AuthError
+          ? err.code
+          : err instanceof EnvConfigError
+            ? err.code
+            : "EXTRACTION_ERROR";
+
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Extraction error" },
-      { status: 500 }
+      { error: sanitizeErrorMessage(err, "Extraction error"), code },
+      { status }
     );
   }
 }
