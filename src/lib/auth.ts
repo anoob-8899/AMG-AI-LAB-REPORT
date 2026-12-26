@@ -88,7 +88,7 @@ export async function getAuthenticatedActor(): Promise<AuthenticatedActor | null
   const staffActive = staffRes.data ? staffRes.data.active !== false : false;
 
   // If staff profile exists but is deactivated, strip staff roles
-  const effectiveRoles = staffRes.data && !staffActive
+  const effectiveRoles = !staffActive
     ? roles.filter((r) => r === "patient")
     : roles;
 
@@ -147,6 +147,7 @@ export async function requirePatientReportAccess(reportId: string): Promise<{
     id: string;
     patient_id: string;
     status: string;
+    file_sha256: string;
     original_storage_path: string;
     explained_storage_path: string | null;
     original_file_name: string;
@@ -162,7 +163,7 @@ export async function requirePatientReportAccess(reportId: string): Promise<{
   const { data: report, error } = await admin
     .from("laboratory_reports")
     .select(
-      "id, patient_id, status, original_storage_path, explained_storage_path, original_file_name, report_code"
+      "id, file_sha256, patient_id, status, original_storage_path, explained_storage_path, original_file_name, report_code"
     )
     .eq("id", reportId)
     .maybeSingle();

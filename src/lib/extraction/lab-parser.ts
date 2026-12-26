@@ -125,7 +125,7 @@ const HEADER_OR_NOISE_PATTERNS: RegExp[] = [
 ];
 
 const UNIT_PATTERN =
-  /^(?:g\/dL|mg\/dL|mmol\/L|µIU\/mL|uIU\/mL|mIU\/L|ng\/dL|ng\/mL|pg\/mL|U\/L|IU\/L|fL|pg|%|x10\^?[369]\/[uµ]L|×10[³⁶⁹]\/[µu]L|10\^[369]\/[uµ]L|cells\/[µu]L|K\/[µu]L|M\/[µu]L|mL\/min\/1\.73m[²2]|mEq\/L|mm\/hr|sec|s|mg\/L|µg\/dL|ug\/dL|nmol\/L|pmol\/L|ratio)$/i;
+  /^(?:g\/dL|g\/L|mg\/dL|mg\/L|mmol\/L|µmol\/L|umol\/L|µIU\/mL|uIU\/mL|mIU\/mL|mIU\/L|IU\/mL|ng\/dL|ng\/mL|ng\/L|pg\/mL|U\/L|IU\/L|fL|pg|%|x10\^?[369]\/[uµ]L|×10[³⁶⁹]\/[µu]L|10[\^*][369]\/[uµ]L|cells\/[µu]L|cells\/cumm|\/cumm|lakhs\/cumm|thou\/[uµ]L|mill\/[uµ]L|K\/[uµ]L|M\/[uµ]L|mL\/min\/1\.73m[²2]|mEq\/L|mOsm\/kg|mm\/hr|sec|s|µg\/dL|ug\/dL|µg\/L|ug\/L|nmol\/L|pmol\/L|ratio)$/i;
 
 const QUALITATIVE_VALUE_PATTERN =
   /^(?:positive|negative|reactive|non-reactive|non\s*reactive|absent|present|trace|nil|normal|abnormal|clear|cloudy|turbid|yellow|pale\s*yellow|amber|not\s*detected|detected|borderline|equivocal|1\+|2\+|3\+|4\+)$/i;
@@ -312,16 +312,27 @@ function parseTestLine(params: {
     const c0 = columns[0];
     const c1 = columns[1];
 
-    // Guard against metadata lines like "Report Date   2026-12-20"
-    if (/^(?:patient|report|date|age|sex|gender|sample|collected|printed|doctor|clinic|address|phone|email|uhid|mrn)/i.test(c0)) {
-      return null;
-    }
+    // Guard against metadata lines or merged "TestName Value Unit" in column 0
+    if (
+      /^(?:patient|report|date|age|sex|gender|sample|collected|printed|doctor|clinic|address|phone|email|uhid|mrn)/i.test(c0) ||
+      /\s-?\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:\((?:H|L|HIGH|LOW|CRITICAL|ABNORMAL)\)|\*))?\s+\S+$/i.test(c0)
+    ) {
+      // Fall through to Strategy B if c0 merged name+value+unit; only return null for metadata lines
+      if (/^(?:patient|report|date|age|sex|gender|sample|collected|printed|doctor|clinic|address|phone|email|uhid|mrn)/i.test(c0)) {
+        return null;
+      }
+    } else {
 
-    // Sometimes value + unit are fused in column 1, e.g., "12.8 g/dL"
+    // Sometimes value + unit or inline flag are fused in column 1, e.g., "12.8 g/dL", "195*", "195 (H)"
     let valCandidate = c1;
     let extraUnit = "";
-    const fusedValUnit = c1.match(
-      /^((?:<=|>=|≤|≥|<|>)?\s*-?\d+(?:,\d{3})*(?:\.\d+)?)\s+([^\s\d][A-Za-z0-9µ%²³^/.-]*)$/
+    const inlineFlagMatch = valCandidate.match(/^((?:<=|>=|≤|≥|<|>)?\s*-?\d+(?:,\d{3})*(?:\.\d+)?)\s*(?:\((H|L|HIGH|LOW|CRITICAL|ABNORMAL)\)|(\*))$/i);
+    if (inlineFlagMatch) {
+      valCandidate = inlineFlagMatch[1].trim();
+      labFlag = normalizeFlag(inlineFlagMatch[2] || inlineFlagMatch[3]);
+    }
+    const fusedValUnit = valCandidate.match(
+      /^((?:<=|>=|≤|≥|<|>)?\s*-?\d+(?:,\d{3})*(?:\.\d+)?)\s+((?:10[\^*][369]\/[uµ]L|[^\s\d][A-Za-z0-9µ%²³^/.-]*))$/i
     );
     if (fusedValUnit) {
       valCandidate = fusedValUnit[1].trim();
@@ -337,11 +348,31 @@ function parseTestLine(params: {
       if (extraUnit) unit = extraUnit;
 
       const rest = columns.slice(2);
-      for (const col of rest) {
+      for (const rawCol of rest) {
+        let col = rawCol;
         if (!col || col === "-" || col === "—" || col === "N/A") continue;
         if (!labFlag && FLAG_TOKEN_PATTERN.test(col)) {
           labFlag = normalizeFlag(col);
           continue;
+        }
+        // Strip trailing abnormal/normal flag fused with reference range (e.g. "12.0 - 15.5 L")
+        const trailingFlag = col.match(
+          /^(.+?)\s+(H|L|HH|LL|HIGH|LOW|CRITICAL|CRIT|ABNORMAL|ABN|NORMAL|NORM|\*)$/i
+        );
+        if (trailingFlag) {
+          if (!labFlag) labFlag = normalizeFlag(trailingFlag[2]);
+          col = trailingFlag[1].trim();
+        }
+        // Handle fused "unit range" in one column (e.g. "10^3/uL 4.0 - 11.0")
+        const firstSpace = col.indexOf(" ");
+        if (!unit && firstSpace > 0) {
+          const maybeUnit = col.slice(0, firstSpace).trim();
+          const maybeRange = col.slice(firstSpace + 1).trim();
+          if (UNIT_PATTERN.test(maybeUnit) && isReferenceRangeToken(maybeRange)) {
+            unit = maybeUnit;
+            if (!referenceRangeRaw) referenceRangeRaw = maybeRange;
+            continue;
+          }
         }
         if (!referenceRangeRaw && isReferenceRangeToken(col)) {
           referenceRangeRaw = col;
@@ -356,16 +387,36 @@ function parseTestLine(params: {
         }
       }
     }
+    }
   }
 
   // Strategy B: Single-space OCR or compact lines (e.g., "Hemoglobin (Hb) 12.85 g/dL 13.0 - 17.0 L")
   if (!testName || !resultValue) {
-    // Try matching known or structured test pattern: <Name> <Value> [Unit] [Range] [Flag]
+    // Try matching known or structured test pattern: <Name> <Value>[*|(H)|(L)] [Unit] [Range] [Flag]
     const compactRegex =
-      /^([A-Za-z][A-Za-z0-9 ()/%.,&'-]{1,48}?)\s+((?:<=|>=|≤|≥|<|>)\s*-?\d+(?:,\d{3})*(?:\.\d+)?|-?\d+(?:,\d{3})*(?:\.\d+)?|Positive|Negative|Reactive|Non-Reactive|Non\s+Reactive|Absent|Present|Trace|Nil|Not\s+Detected|Detected|Clear|Yellow|Pale\s+Yellow|Borderline|[1-4]\+)(?:\s+(.*))?$/i;
+      /^([A-Za-z][A-Za-z0-9 ()/%.,&'-]{1,48}?)\s+((?:<=|>=|≤|≥|<|>)\s*-?\d+(?:,\d{3})*(?:\.\d+)?|-?\d+(?:,\d{3})*(?:\.\d+)?|Positive|Negative|Reactive|Non-Reactive|Non\s+Reactive|Absent|Present|Trace|Nil|Not\s+Detected|Detected|Clear|Yellow|Pale\s+Yellow|Borderline|[1-4]\+)(?:\s*\((H|L|HIGH|LOW|CRITICAL|ABNORMAL)\)|(\*))?(?:\s+(.*))?$/i;
 
-    const m = rawLine.match(compactRegex);
-    if (!m) return null;
+    // A missing numeric column or explicit unreadable/pending marker must never steal the reference range number.
+    const hasMissingMarker = /\s+(?:\?{2,}|unreadable|illegible|blurred|pending|tnp|qns|hemolyzed|missing|n\/a)\b/i.test(rawLine);
+    const missingColumn =
+      hasMissingMarker ||
+      (columns.length > 1 &&
+        (UNIT_PATTERN.test(columns[1]) ||
+          /^(?:[?]+|unreadable|illegible|blurred|pending|tnp|qns|hemolyzed|missing|N\/A|[-]+)$/i.test(columns[1])));
+    const m = missingColumn ? null : rawLine.match(compactRegex);
+    if (!m) {
+      const candidate = columns[0].split(/\s+(?:\?+|unreadable|illegible|blurred|pending|tnp|qns|hemolyzed|missing|N\/A)/i)[0].trim();
+      const known = KNOWN_TESTS.find(test => test.aliases.some(alias => alias.test(candidate)));
+      if (!known && !(missingColumn && /^[a-z][a-z0-9 ()-]{1,48}$/i.test(candidate))) return null;
+      const unit = columns.find(column => UNIT_PATTERN.test(column)) ?? "";
+      const range = columns.slice(1).find(isReferenceRangeToken) ?? "";
+      return {
+        category: known?.category ?? params.activeCategory, testName: candidate, testCode: normalizeTestCode(candidate).testCode,
+        resultValue: "", unit,
+        referenceRangeRaw: range, sourcePage: params.pageNumber, extractionConfidence: 0,
+        unreadableFlag: true, missingUnit: !unit, missingReferenceRange: !range,
+      };
+    }
 
     const candidateName = m[1].trim();
     if (/^(?:patient|report|date|age|sex|gender|sample|collected|printed|doctor|clinic|address|phone|email|uhid|mrn|page|nabl|iso|ref|reference)/i.test(candidateName)) {
@@ -374,7 +425,10 @@ function parseTestLine(params: {
 
     testName = candidateName;
     resultValue = m[2].trim().replace(/\s+/g, " ");
-    const tail = (m[3] || "").trim();
+    if (!labFlag && (m[3] || m[4])) {
+      labFlag = normalizeFlag(m[3] || m[4]);
+    }
+    const tail = (m[5] || "").trim();
 
     if (tail) {
       let remaining = tail;
@@ -487,7 +541,7 @@ export function parseLaboratoryPages(
   const seenKeys = new Set<string>();
 
   for (const page of pages) {
-    for (const line of page.lines) {
+    for (const [index, line] of page.lines.entries()) {
       if (isPromptInjectionLine(line)) continue;
 
       const headingCat = detectCategoryFromHeading(line);
@@ -506,11 +560,11 @@ export function parseLaboratoryPages(
       });
 
       if (parsed) {
-        const dedupKey = `${parsed.sourcePage}:${parsed.testCode}:${parsed.resultValue}`;
-        if (!seenKeys.has(dedupKey)) {
-          seenKeys.add(dedupKey);
-          tests.push(parsed);
-        }
+        parsed.sourceRow = index + 1;
+        const key = parsed.testCode;
+        if (seenKeys.has(key)) warnings.push("Repeated test on page " + page.pageNumber + ", row " + parsed.sourceRow + ": " + parsed.testName);
+        seenKeys.add(key);
+        tests.push(parsed);
       }
     }
   }
@@ -552,13 +606,13 @@ export function comparePatientIdentity(
 ): PatientIdentityCheck {
   const mismatches: string[] = [];
 
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const norm = (s: string) => s.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
 
-  let nameMatch = true;
+  let nameMatch: boolean | null = null;
   if (extracted.patientName) {
     const a = norm(extracted.patientName);
     const b = norm(selectedPatient.fullName);
-    nameMatch = a === b || a.includes(b) || b.includes(a);
+    nameMatch = Boolean(a && b && a === b);
     if (!nameMatch) {
       mismatches.push(
         `Patient name mismatch: PDF shows "${extracted.patientName}" vs selected record "${selectedPatient.fullName}".`
@@ -566,7 +620,7 @@ export function comparePatientIdentity(
     }
   }
 
-  let idMatch = true;
+  let idMatch: boolean | null = null;
   if (extracted.patientId) {
     const a = norm(extracted.patientId);
     const b = norm(selectedPatient.patientCode);
@@ -578,7 +632,7 @@ export function comparePatientIdentity(
     }
   }
 
-  let ageMatch = true;
+  let ageMatch: boolean | null = null;
   if (extracted.age !== undefined && selectedPatient.age > 0) {
     ageMatch = Math.abs(extracted.age - selectedPatient.age) <= 1;
     if (!ageMatch) {
@@ -588,7 +642,7 @@ export function comparePatientIdentity(
     }
   }
 
-  let sexMatch = true;
+  let sexMatch: boolean | null = null;
   if (extracted.sex && selectedPatient.sex !== "Other") {
     sexMatch = extracted.sex === selectedPatient.sex;
     if (!sexMatch) {
@@ -598,8 +652,9 @@ export function comparePatientIdentity(
     }
   }
 
+  if (nameMatch === null || idMatch === null) mismatches.push("Incomplete identity evidence. Confirm against the original report.");
   return {
-    matched: mismatches.length === 0,
+    matched: nameMatch === true && idMatch === true && mismatches.length === 0,
     nameMatch,
     idMatch,
     ageMatch,

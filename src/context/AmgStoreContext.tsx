@@ -24,7 +24,24 @@ import {
 } from "@/lib/demo-data";
 import { classifyTestResult, parseReferenceRange } from "@/lib/reference-range";
 
+export interface AuthenticatedActorLite {
+  userId: string;
+  email: string;
+  roles: string[];
+  staffProfileId: string | null;
+  fullName: string;
+  roleTitle: string | null;
+  patientId: string | null;
+}
+
 interface AmgStoreContextValue {
+  isDemoMode: boolean;
+  authAuthenticated: boolean;
+  authLoading: boolean;
+  authActor: AuthenticatedActorLite | null;
+  signIn: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signOut: () => Promise<void>;
+  refreshLiveStore: () => Promise<void>;
   currentStaff: StaffProfile;
   staffProfiles: StaffProfile[];
   setCurrentStaff: (staffId: string) => void;
@@ -42,6 +59,7 @@ interface AmgStoreContextValue {
   addPatient: (patient: Omit<Patient, "id" | "patientCode" | "createdAt" | "isDemoData">) => Patient;
   updatePatient: (id: string, updates: Partial<Patient>) => void;
 
+  liveAction: (id: string, action: string, payload: object, method?: "POST" | "PATCH") => Promise<boolean>;
   // Report workflow actions
   addUploadedReport: (report: LabReport) => void;
   verifyTestResult: (
@@ -103,36 +121,68 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
   const [toast, setToast] = useState<AmgStoreContextValue["toast"]>(null);
   const [hydrated, setHydrated] = useState(false);
   const [isDemoMode, setIsDemoMode] = useState(true);
+  const [authAuthenticated, setAuthAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authActor, setAuthActor] = useState<AuthenticatedActorLite | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    async function initStore() {
-      try {
-        const sessionRes = await fetch("/api/auth/session", { cache: "no-store" });
-        if (sessionRes.ok) {
-          const sessionJson = (await sessionRes.json()) as {
-            authenticated?: boolean;
-            demoMode?: boolean;
-          };
-          const liveMode = sessionJson.demoMode === false;
-          if (!active) return;
-          setIsDemoMode(!liveMode);
+  const loadLiveSessionAndData = async (isActive: () => boolean = () => true) => {
+    setAuthLoading(true);
+    try {
+      const sessionRes = await fetch("/api/auth/session", { cache: "no-store" });
+      if (sessionRes.ok) {
+        const sessionJson = (await sessionRes.json()) as {
+          authenticated?: boolean;
+          demoMode?: boolean;
+          actor?: AuthenticatedActorLite | null;
+        };
+        const liveMode = sessionJson.demoMode === false;
+        if (!isActive()) return;
+        setIsDemoMode(!liveMode);
+        setAuthAuthenticated(Boolean(sessionJson.authenticated));
+        setAuthActor(sessionJson.actor ?? null);
 
-          if (liveMode) {
-            // Live mode: Supabase is authoritative; never load demo data or localStorage
-            setPatients([]);
-            setReports([]);
-            setDeliveries([]);
-            if (sessionJson.authenticated) {
+        if (liveMode) {
+          // Live mode: Supabase is authoritative; never load demo data or localStorage
+          setPatients([]);
+          setReports([]);
+          setDeliveries([]);
+          setNotifications([]);
+
+          if (sessionJson.authenticated && sessionJson.actor) {
+            const actor = sessionJson.actor;
+            const initials =
+              actor.fullName
+                .split(/\s+/)
+                .filter(Boolean)
+                .slice(0, 2)
+                .map((p) => p[0]?.toUpperCase() || "")
+                .join("") || "ST";
+            const primaryRole =
+              (actor.roles[0] as StaffProfile["role"]) || "laboratory_staff";
+            setCurrentStaffState({
+              id: actor.staffProfileId || actor.userId,
+              name: actor.fullName,
+              role: primaryRole,
+              roleTitle: actor.roleTitle || primaryRole.replace(/_/g, " "),
+              email: actor.email,
+              initials,
+              avatarBg: "#E5EEEB",
+            });
+
+            const isStaffActor = actor.roles.some((r) =>
+              ["laboratory_admin", "laboratory_staff", "authorized_reviewer"].includes(r)
+            );
+
+            if (isStaffActor) {
               const [pRes, rRes] = await Promise.all([
                 fetch("/api/patients", { cache: "no-store" }),
                 fetch("/api/reports", { cache: "no-store" }),
               ]);
-              if (active && pRes.ok) {
+              if (isActive() && pRes.ok) {
                 const pJson = (await pRes.json()) as { patients?: Patient[] };
                 if (Array.isArray(pJson.patients)) setPatients(pJson.patients);
               }
-              if (active && rRes.ok) {
+              if (isActive() && rRes.ok) {
                 const rJson = (await rRes.json()) as {
                   reports?: LabReport[];
                   deliveries?: DeliveryRecord[];
@@ -143,35 +193,104 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
                 }
                 if (Array.isArray(rJson.deliveries)) setDeliveries(rJson.deliveries);
               }
+            } else {
+              // Patient user: fetch RLS-scoped released reports & own profile only
+              const portalRes = await fetch("/api/portal/reports", { cache: "no-store" });
+              if (isActive() && portalRes.ok) {
+                const portalJson = (await portalRes.json()) as {
+                  patient?: Patient | null;
+                  patients?: Patient[];
+                  reports?: LabReport[];
+                };
+                if (Array.isArray(portalJson.patients)) {
+                  setPatients(portalJson.patients);
+                } else if (portalJson.patient) {
+                  setPatients([portalJson.patient]);
+                }
+                if (Array.isArray(portalJson.reports)) {
+                  setReports(portalJson.reports);
+                  if (portalJson.reports[0]) setSelectedReportId(portalJson.reports[0].id);
+                }
+              }
             }
-            setHydrated(true);
-            return;
           }
+          setAuthLoading(false);
+          setHydrated(true);
+          return;
         }
-      } catch {
-        // Fallback to isolated demo state when offline during local preview
       }
-
-      // Demonstration mode: isolated fictional data with local preview persistence
-      try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        if (saved && active) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed.patients) && parsed.patients.length > 0) setPatients(parsed.patients);
-          if (Array.isArray(parsed.reports) && parsed.reports.length > 0) setReports(parsed.reports);
-          if (Array.isArray(parsed.deliveries)) setDeliveries(parsed.deliveries);
-          if (parsed.settings) setSettings({ ...DEFAULT_LAB_SETTINGS, ...parsed.settings });
-        }
-      } catch {
-        // Ignore storage parse issues
-      }
-      if (active) setHydrated(true);
+    } catch {
+      // Fallback to isolated demo state when offline during local preview
     }
-    initStore();
+
+    // Demonstration mode: isolated fictional data with local preview persistence
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved && isActive()) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed.patients) && parsed.patients.length > 0) setPatients(parsed.patients);
+        if (Array.isArray(parsed.reports) && parsed.reports.length > 0) setReports(parsed.reports);
+        if (Array.isArray(parsed.deliveries)) setDeliveries(parsed.deliveries);
+        if (parsed.settings) setSettings({ ...DEFAULT_LAB_SETTINGS, ...parsed.settings });
+      }
+    } catch {
+      // Ignore storage parse issues
+    }
+    if (isActive()) {
+      setAuthLoading(false);
+      setHydrated(true);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    void loadLiveSessionAndData(() => active);
     return () => {
       active = false;
     };
   }, []);
+
+  const signIn = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const res = await fetch("/api/auth/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        return { ok: false, error: json.error || "Sign-in failed." };
+      }
+      await loadLiveSessionAndData();
+      showToast("Signed in successfully.");
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "Network error during sign-in." };
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      await fetch("/api/auth/session", { method: "DELETE" });
+    } catch {
+      // Ignore network errors on sign-out
+    }
+    setAuthAuthenticated(false);
+    setAuthActor(null);
+    if (!isDemoMode) {
+      setPatients([]);
+      setReports([]);
+      setDeliveries([]);
+    }
+    showToast("Signed out.", "info");
+  };
+
+  const refreshLiveStore = async () => {
+    await loadLiveSessionAndData();
+  };
 
   useEffect(() => {
     if (!hydrated || !isDemoMode) return;
@@ -196,6 +315,10 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setCurrentStaff = (staffId: string) => {
+    if (!isDemoMode) {
+      showToast("Staff identity is verified by your signed-in session.", "info");
+      return;
+    }
     const found = DEMO_STAFF_PROFILES.find((s) => s.id === staffId);
     if (found) {
       setCurrentStaffState(found);
@@ -215,16 +338,51 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
 
   const addPatient: AmgStoreContextValue["addPatient"] = (input) => {
     const nextNum = 2041 + patients.length;
-    const newPatient: Patient = {
+    const optimisticPatient: Patient = {
       ...input,
       id: `pt-${Date.now()}`,
       patientCode: `AMG-PT-${nextNum}`,
       createdAt: new Date().toISOString(),
-      isDemoData: true,
+      isDemoData: isDemoMode,
     };
-    setPatients((prev) => [newPatient, ...prev]);
-    showToast(`Added ${newPatient.fullName}.`);
-    return newPatient;
+
+    if (!isDemoMode) {
+      void (async () => {
+        try {
+          const res = await fetch("/api/patients", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              fullName: input.fullName,
+              age: input.age,
+              sex: input.sex,
+              dateOfBirth: input.dateOfBirth || undefined,
+              phone: input.phone,
+              email: input.email && !input.email.endsWith("@demo.invalid") ? input.email : "",
+              digitalDeliveryConsent: input.consent.digitalDeliveryConsent,
+              aiExplanationConsent: input.consent.aiExplanationConsent,
+              authorizedChannels: input.consent.authorizedChannels,
+            }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { patient?: Patient; error?: string };
+          if (!res.ok || !data.patient) {
+            throw new Error(data.error || "Unable to register patient.");
+          }
+          setPatients((prev) => [data.patient!, ...prev]);
+          showToast(`Registered ${data.patient.fullName}.`);
+        } catch (err) {
+          showToast(
+            err instanceof Error ? err.message : "Failed to register patient.",
+            "error"
+          );
+        }
+      })();
+      return optimisticPatient;
+    }
+
+    setPatients((prev) => [optimisticPatient, ...prev]);
+    showToast(`Added ${optimisticPatient.fullName}.`);
+    return optimisticPatient;
   };
 
   const updatePatient = (id: string, updates: Partial<Patient>) => {
@@ -250,11 +408,28 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
     showToast(`Uploaded ${report.reportCode}.`);
   };
 
+  const liveAction = async (id: string, action: string, payload: object, method?: "POST" | "PATCH") => {
+    try {
+      const response = await fetch("/api/reports/" + encodeURIComponent(id) + "/" + action, {
+        method:method ?? "POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(action === "verify" ? {...payload,revision:reports.find(r => r.id === id)?.reviewRevision} : payload),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.report) throw new Error(data.error || "Unable to save report.");
+      setReports(prev => prev.map(r => r.id === id ? data.report : r));
+      showToast("Report updated.");
+      return true;
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Report update failed.", "error");
+      return false;
+    }
+  };
+
   const verifyTestResult: AmgStoreContextValue["verifyTestResult"] = (
     reportId,
     testId,
     updates
   ) => {
+    if (!isDemoMode) { void liveAction(reportId, "verify", {testUpdates:[{testId,...updates}]}); return; }
     setReports((prev) =>
       prev.map((r) => {
         if (r.id !== reportId) return r;
@@ -298,19 +473,20 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
             unit,
             referenceRange,
             classification,
-            unreadableFlag: false,
-            verifiedByStaff: updates.verifiedByStaff,
+            unreadableFlag: !resultValue.trim(),
+            verifiedByStaff: !!resultValue.trim() && updates.verifiedByStaff,
             needsVerification: !updates.verifiedByStaff,
           };
         });
-        const allVerified = nextTests.every((t) => t.verifiedByStaff);
+        const allVerified = nextTests.length > 0 && nextTests.every((t) => t.verifiedByStaff);
         const identityOk = r.patientIdentityVerified !== false;
         const fullyVerified = allVerified && identityOk;
         const nextStatus: ReportStatus =
-          fullyVerified && r.status === "Verification Required" ? "Verified" : r.status;
+          fullyVerified ? "Verified" : "Verification Required";
         return {
           ...r,
-          tests: nextTests,
+          aiSummary: undefined, approvedAt: undefined,
+          tests: nextTests.map(t => ({...t, explanation:undefined})),
           status: nextStatus,
           latestUpdateTitle: fullyVerified
             ? "Extraction verified"
@@ -335,10 +511,11 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const confirmPatientIdentity = (reportId: string, verified: boolean) => {
+    if (!isDemoMode) { void liveAction(reportId, "verify", {patientIdentityVerified:verified}); return; }
     setReports((prev) =>
       prev.map((r) => {
         if (r.id !== reportId) return r;
-        const allTestsVerified = r.tests.every((t) => t.verifiedByStaff);
+        const allTestsVerified = r.tests.length > 0 && r.tests.every((t) => t.verifiedByStaff);
         const nextStatus: ReportStatus =
           verified && allTestsVerified && (r.status === "Verification Required" || r.status === "Uploaded")
             ? "Verified"
@@ -366,6 +543,9 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const markAllVerified = (reportId: string) => {
+    if (!isDemoMode) { void liveAction(reportId, "verify", {verifyAllTests:true}); return; }
+    const target = reports.find(r => r.id === reportId);
+    if (!target?.tests.length || target.tests.some(t => t.unreadableFlag || !t.resultValue.trim())) { showToast("Resolve missing values first.","warning"); return; }
     setReports((prev) =>
       prev.map((r) => {
         if (r.id !== reportId) return r;
@@ -446,11 +626,14 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
     showToast("Summary ready for review.");
   };
 
+  const revisionOf = (id: string) => reports.find(r => r.id === id)?.reviewRevision;
+
   const updateTestExplanation: AmgStoreContextValue["updateTestExplanation"] = (
     reportId,
     testId,
     updates
   ) => {
+    if (!isDemoMode) { void liveAction(reportId, "explain", {revision:revisionOf(reportId), testId,...updates}, "PATCH"); return; }
     setReports((prev) =>
       prev.map((r) => {
         if (r.id !== reportId) return r;
@@ -480,6 +663,7 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateSummaryText = (reportId: string, summary: string) => {
+    if (!isDemoMode) { void liveAction(reportId,"explain",{revision:revisionOf(reportId),summary},"PATCH"); return; }
     setReports((prev) =>
       prev.map((r) =>
         r.id === reportId
@@ -499,7 +683,11 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
 
   const approveReport = (reportId: string, reviewerNotes: string) => {
     const target = reports.find((r) => r.id === reportId);
-    if (!target) return false;
+    if (!target?.tests.length || target.patientIdentityVerified === false || !target.aiSummary || target.tests.some(t => !t.verifiedByStaff || t.unreadableFlag || !t.resultValue.trim() || !t.explanation)) return false;
+    if (!isDemoMode) {
+      void liveAction(reportId,"approve",{revision:target.reviewRevision,decision:"approved",explanationsReviewed:true,reviewerNotes});
+      return false;
+    }
 
     setReports((prev) =>
       prev.map((r) => {
@@ -533,6 +721,7 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
   };
 
   const requestCorrection = (reportId: string, note: string) => {
+    if (!isDemoMode) { void liveAction(reportId,"approve",{revision:reports.find(r => r.id === reportId)?.reviewRevision,decision:"correction_requested",explanationsReviewed:false,reviewerNotes:note}); return; }
     setReports((prev) =>
       prev.map((r) =>
         r.id === reportId
@@ -579,6 +768,25 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
     const allowedStatuses: ReportStatus[] = ["Approved", "Ready to Send", "Sent", "Delivered", "Viewed"];
     if (!allowedStatuses.includes(report.status)) {
       showToast("Approve the report before sending.", "info");
+      return null;
+    }
+
+    if (!isDemoMode) {
+      void (async () => {
+        try {
+          const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}/deliver`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ channel }),
+          });
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          if (!res.ok) throw new Error(data.error || "Unable to record delivery.");
+          await loadLiveSessionAndData();
+          showToast(`Recorded delivery for ${report.patientName} via ${channel.toUpperCase()} (simulated).`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : "Delivery failed.", "error");
+        }
+      })();
       return null;
     }
 
@@ -699,6 +907,13 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
   return (
     <AmgStoreContext.Provider
       value={{
+        isDemoMode,
+        authAuthenticated,
+        authLoading,
+        authActor,
+        signIn,
+        signOut,
+        refreshLiveStore,
         currentStaff,
         staffProfiles: DEMO_STAFF_PROFILES,
         setCurrentStaff,
@@ -714,6 +929,7 @@ export function AmgStoreProvider({ children }: { children: React.ReactNode }) {
         addPatient,
         updatePatient,
         addUploadedReport,
+        liveAction,
         verifyTestResult,
         confirmPatientIdentity,
         markAllVerified,

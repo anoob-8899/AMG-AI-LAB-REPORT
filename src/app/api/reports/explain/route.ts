@@ -3,6 +3,7 @@ import { LabReport } from "@/types/lab";
 import { generateReportExplanation } from "@/lib/ai-engine";
 import {
   assertDemoDataIsolation,
+  getServerEnv,
   EnvConfigError,
   sanitizeErrorMessage,
 } from "@/lib/env";
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (!getServerEnv().DEMO_MODE || body.report.isDemoData !== true) return NextResponse.json({error:"Use the authenticated report endpoint."},{status:403});
     assertDemoDataIsolation({
       isDemoData: body.report.isDemoData,
       context: "report explanation",

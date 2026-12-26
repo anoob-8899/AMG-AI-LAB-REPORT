@@ -31,6 +31,21 @@ export { structureReportWithGemini } from "@/lib/extraction/gemini-structurer";
  *
  * Never auto-approves results.
  */
+export function mergeEvidence(deterministic: ParsedLabTestItem[], assisted: ParsedLabTestItem[], warnings: string[]) {
+  const merged = [...deterministic];
+  for (const candidate of assisted) {
+    const existing = merged.find(t => t.sourcePage === candidate.sourcePage && t.sourceRow === candidate.sourceRow);
+    if (!existing) {
+      if (merged.some(t => t.testCode === candidate.testCode)) warnings.push("Repeated test requires review: " + candidate.testName);
+      merged.push(candidate);
+    } else if (existing.testName !== candidate.testName || existing.resultValue !== candidate.resultValue ||
+               existing.unit !== candidate.unit || existing.referenceRangeRaw !== candidate.referenceRangeRaw) {
+      warnings.push("Conflicting assisted extraction requires review on page " + candidate.sourcePage + ", row " + candidate.sourceRow);
+    }
+  }
+  return merged;
+}
+
 export async function extractLaboratoryPdf(params: {
   buffer: Buffer;
   forceOcr?: boolean;
@@ -88,18 +103,9 @@ export async function extractLaboratoryPdf(params: {
       geminiStructuringUsed = true;
       geminiUsage = geminiResult.usage;
       rejectedHallucinations = geminiResult.rejectedHallucinations;
+      warnings.push(...rejectedHallucinations);
 
-      if (geminiResult.tests.length > finalTests.length) {
-        finalTests = geminiResult.tests;
-      } else if (finalTests.length > 0 && geminiResult.tests.length > 0) {
-        // Merge any additional grounded tests missed by rule-based parser
-        const existingCodes = new Set(finalTests.map((t) => `${t.sourcePage}:${t.testCode}`));
-        for (const gt of geminiResult.tests) {
-          if (!existingCodes.has(`${gt.sourcePage}:${gt.testCode}`)) {
-            finalTests.push(gt);
-          }
-        }
-      }
+      finalTests = mergeEvidence(finalTests, geminiResult.tests, warnings);
     }
   }
 

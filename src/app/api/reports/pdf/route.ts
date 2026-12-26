@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { LabReport, LabSettings } from "@/types/lab";
-import { DEFAULT_LAB_SETTINGS } from "@/lib/demo-data";
+import { DEFAULT_LAB_SETTINGS, INITIAL_REPORTS } from "@/lib/demo-data";
 import {
   generateExplainedLabPdf,
   generateOriginalLabPdf,
 } from "@/lib/pdf-generator";
 import {
   assertDemoDataIsolation,
+  getServerEnv,
   EnvConfigError,
   sanitizeErrorMessage,
 } from "@/lib/env";
@@ -23,15 +24,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Report payload required." }, { status: 400 });
     }
 
+    if (!getServerEnv().DEMO_MODE || body.report.isDemoData !== true) return NextResponse.json({error:"Use the authenticated report endpoint."},{status:403});
     assertDemoDataIsolation({
       isDemoData: body.report.isDemoData,
       context: "PDF generation",
     });
 
     const settings = body.settings || DEFAULT_LAB_SETTINGS;
+    const sample = INITIAL_REPORTS.find(r => r.id === body.report!.id);
+    if (kind === "original" && !sample) return NextResponse.json({error:"Retrieve the actual uploaded PDF."},{status:404});
     const pdfBytes =
       kind === "original"
-        ? await generateOriginalLabPdf(body.report, settings)
+        ? await generateOriginalLabPdf(sample!, DEFAULT_LAB_SETTINGS)
         : await generateExplainedLabPdf(body.report, settings);
 
     return new NextResponse(Buffer.from(pdfBytes), {

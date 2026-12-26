@@ -29,8 +29,8 @@ export async function POST(req: NextRequest) {
   try {
     const env = getServerEnv();
 
-    // In live mode (or when strictAuth is requested), require authenticated staff role
-    if (!env.DEMO_MODE || req.headers.get("x-require-staff-auth") === "true") {
+    if (!env.DEMO_MODE) return NextResponse.json({ error: "Use authenticated report upload." }, {status:403});
+    if ( req.headers.get("x-require-staff-auth") === "true") {
       await requireStaffRole(STAFF_ROLES);
     }
 
@@ -147,6 +147,7 @@ export async function POST(req: NextRequest) {
         extractionConfidence: item.extractionConfidence,
         ocrConfidence: item.ocrConfidence,
         sourcePage: item.sourcePage,
+        sourceRow: item.sourceRow,
         unreadableFlag: item.unreadableFlag,
         needsVerification: true,
         verifiedByStaff: false,
@@ -163,7 +164,7 @@ export async function POST(req: NextRequest) {
       extracted.patientMetadata.reportDate &&
       /^\d{4}-\d{2}-\d{2}$/.test(extracted.patientMetadata.reportDate)
         ? extracted.patientMetadata.reportDate
-        : now.toISOString().slice(0, 10);
+        : "";
 
     const methodLabel =
       extracted.extractionMethod === "hybrid"

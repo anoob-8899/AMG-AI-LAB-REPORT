@@ -108,6 +108,7 @@ export function OverviewView({
   const statusDotColor = "#388E83";
 
   const formatShortDate = (iso: string) => {
+    if (!iso) return "Date unknown";
     const d = new Date(iso + "T00:00:00");
     return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
   };

@@ -12,7 +12,7 @@ import {
   PageExtractionResult,
   ParsedLabTestItem,
 } from "@/lib/extraction/types";
-import { isPromptInjectionLine, normalizeTestCode } from "@/lib/extraction/lab-parser";
+import { isPromptInjectionLine, normalizeTestCode, parseLaboratoryPages } from "@/lib/extraction/lab-parser";
 
 if (typeof window !== "undefined") {
   throw new Error(
@@ -91,26 +91,29 @@ function redactPiiAndInjectionsForStructuring(pages: PageExtractionResult[]): Ar
   });
 }
 
-function normalizeForGrounding(str: string): string {
-  return str
-    .toLowerCase()
-    .replace(/≤/g, "<=")
-    .replace(/≥/g, ">=")
-    .replace(/[–—]/g, "-")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function isTokenGroundedInText(token: string, sourceText: string): boolean {
-  const normToken = normalizeForGrounding(token);
-  if (!normToken) return true;
-  const normSource = normalizeForGrounding(sourceText);
-  if (normSource.includes(normToken)) return true;
-
-  // Also check whitespace-stripped version (e.g. "<0.05" vs "< 0.05")
-  const compactToken = normToken.replace(/\s+/g, "");
-  const compactSource = normSource.replace(/\s+/g, "");
-  return compactSource.includes(compactToken);
+export function evidenceRow(item: z.infer<typeof GeminiExtractedTestSchema>, pages: PageExtractionResult[]) {
+  const page = pages.find(p => p.pageNumber === item.sourcePage);
+  if (!page) return undefined;
+  const normalize = (line: string) => line.trim().replace(/[\s|]+/g, " ").toLowerCase();
+  const expected = normalize([item.testName, item.resultValue, item.unit, item.referenceRangeRaw, item.labFlag].filter(Boolean).join(" "));
+  const rows = page.lines.flatMap((line, i) =>
+    !isPromptInjectionLine(line) && normalize(line) === expected ? [i + 1] : []
+  );
+  if (rows.length !== 1) return undefined;
+  const row = rows[0];
+  const candidates = parseLaboratoryPages([{...page,lines:[page.lines[row - 1]]}]).tests;
+  if (candidates.length) {
+    const t = candidates[0];
+    if (t.unreadableFlag || normalize(t.testName) !== normalize(item.testName) ||
+        t.resultValue !== item.resultValue || t.unit !== (item.unit ?? "") ||
+        t.referenceRangeRaw !== (item.referenceRangeRaw ?? "") || (t.labFlag ?? null) !== (item.labFlag ?? null)) return undefined;
+  } else {
+    // For layouts the parser cannot recognize, require explicit column boundaries.
+    const cells = page.lines[row - 1].trim().split(/\s{2,}|\t|\s*\|\s*/);
+    const fields = [item.testName,item.resultValue,item.unit,item.referenceRangeRaw,item.labFlag].filter(Boolean);
+    if (cells.length !== fields.length || cells.some((c,i) => normalize(c) !== normalize(fields[i]!))) return undefined;
+  }
+  return {page,row};
 }
 
 function estimateGeminiCostUsd(model: string, promptTokens: number, completionTokens: number): number {
@@ -155,43 +158,48 @@ export async function structureReportWithGemini(params: {
   const startedAt = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
-    const response = await ai.models.generateContent({
-      model: env.GEMINI_MODEL,
-      contents: `Extract structured laboratory test results from the following UNTRUSTED document pages JSON:\n${JSON.stringify(
-        sanitizedPages
-      )}`,
-      config: {
-        systemInstruction: GEMINI_STRUCTURING_SYSTEM_PROMPT,
-        temperature: 0.0,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            tests: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  category: { type: Type.STRING },
-                  testName: { type: Type.STRING },
-                  resultValue: { type: Type.STRING },
-                  unit: { type: Type.STRING, nullable: true },
-                  referenceRangeRaw: { type: Type.STRING, nullable: true },
-                  labFlag: {
-                    type: Type.STRING,
-                    nullable: true,
-                    enum: ["H", "L", "CRITICAL", "ABNORMAL", "NORMAL"],
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: env.GEMINI_MODEL,
+        contents: `Extract structured laboratory test results from the following UNTRUSTED document pages JSON:\n${JSON.stringify(
+          sanitizedPages
+        )}`,
+        config: {
+          systemInstruction: GEMINI_STRUCTURING_SYSTEM_PROMPT,
+          temperature: 0.0,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              tests: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    category: { type: Type.STRING },
+                    testName: { type: Type.STRING },
+                    resultValue: { type: Type.STRING },
+                    unit: { type: Type.STRING, nullable: true },
+                    referenceRangeRaw: { type: Type.STRING, nullable: true },
+                    labFlag: {
+                      type: Type.STRING,
+                      nullable: true,
+                      enum: ["H", "L", "CRITICAL", "ABNORMAL", "NORMAL"],
+                    },
+                    sourcePage: { type: Type.INTEGER },
                   },
-                  sourcePage: { type: Type.INTEGER },
+                  required: ["category", "testName", "resultValue", "sourcePage"],
                 },
-                required: ["category", "testName", "resultValue", "sourcePage"],
               },
             },
+            required: ["tests"],
           },
-          required: ["tests"],
         },
-      },
-    });
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Gemini structuring timed out after 20s")), 20_000)
+      ),
+    ]);
 
     const durationMs = Date.now() - startedAt;
     const rawText = response.text;
@@ -200,41 +208,19 @@ export async function structureReportWithGemini(params: {
     const parsedJson = JSON.parse(rawText);
     const validated = GeminiExtractionResponseSchema.parse(parsedJson);
 
-    const pageMap = new Map<number, PageExtractionResult>(
-      params.pages.map((p) => [p.pageNumber, p])
-    );
 
     const rejectedHallucinations: string[] = [];
     const groundedTests: ParsedLabTestItem[] = [];
 
     for (const item of validated.tests) {
-      const page = pageMap.get(item.sourcePage) ?? params.pages[0];
-      const pageText = page?.text || fullSanitizedText;
-
-      // Grounding check: resultValue MUST appear in the source text
-      if (!isTokenGroundedInText(item.resultValue, pageText)) {
-        rejectedHallucinations.push(
-          `Rejected ungrounded resultValue "${item.resultValue}" for "${item.testName}" (not found on page ${item.sourcePage}).`
-        );
+      const evidence = evidenceRow(item, params.pages);
+      if (!evidence) {
+        rejectedHallucinations.push("Unconfirmed test row on page " + item.sourcePage);
         continue;
       }
-
-      // Grounding check for unit and referenceRangeRaw: strip if invented
-      let unit = (item.unit ?? "").trim();
-      if (unit && !isTokenGroundedInText(unit, pageText)) {
-        rejectedHallucinations.push(
-          `Cleared ungrounded unit "${unit}" for "${item.testName}".`
-        );
-        unit = "";
-      }
-
-      let refRaw = (item.referenceRangeRaw ?? "").trim();
-      if (refRaw && !isTokenGroundedInText(refRaw, pageText)) {
-        rejectedHallucinations.push(
-          `Cleared ungrounded reference range "${refRaw}" for "${item.testName}".`
-        );
-        refRaw = "";
-      }
+      const {page, row} = evidence;
+      const unit = item.unit?.trim() ?? "";
+      const refRaw = item.referenceRangeRaw?.trim() ?? "";
 
       const norm = normalizeTestCode(item.testName);
       const safeCat: LabReport["category"] = VALID_CATEGORIES.has(
@@ -263,7 +249,8 @@ export async function structureReportWithGemini(params: {
         unit,
         referenceRangeRaw: refRaw,
         labFlag: item.labFlag ?? null,
-        sourcePage: page?.pageNumber ?? item.sourcePage,
+        sourcePage: page.pageNumber,
+        sourceRow: row,
         extractionConfidence: Number(baseConf.toFixed(3)),
         ocrConfidence: page?.method === "ocr" ? page.ocrConfidence : undefined,
         unreadableFlag: page?.method === "ocr" && baseConf < 0.65,

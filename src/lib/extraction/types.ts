@@ -63,6 +63,7 @@ export interface ParsedLabTestItem {
   referenceRangeRaw: string;
   labFlag?: "H" | "L" | "CRITICAL" | "ABNORMAL" | "NORMAL" | null;
   labNotes?: string;
+  sourceRow?: number;
   sourcePage: number;
   extractionConfidence: number; // 0 to 1
   ocrConfidence?: number; // 0 to 1

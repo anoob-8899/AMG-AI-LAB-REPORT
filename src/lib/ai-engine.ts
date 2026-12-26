@@ -79,6 +79,7 @@ const LAB_SAFETY_SYSTEM_PROMPT = [
   "- Clearly highlight any abnormal or out-of-range results in calm, patient-friendly medical terminology.",
   "- Include a brief medical disclaimer in the overall summary noting this explanation is informational and should be reviewed with a qualified physician.",
   "- Return explanations ONLY for the exact testId values provided in the input.",
+  "- Keep every numerical value, unit, and reference range strictly faithful to the input test data; never introduce numbers not present in the test record.",
   "- Output STRICT JSON matching { summary: string, tests: [{ testId, whatItMeasures, whatValueMeans, rangeRelation, limitations, doctorDiscussion }] }.",
 ].join("\n");
 
@@ -99,7 +100,58 @@ function buildUntrustedReportPayload(report: LabReport) {
   };
 }
 
-function validateAndFilterResponse(
+const AI_REQUEST_TIMEOUT_MS = 25_000;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(
+        new EnvConfigError(
+          `${label} timed out after ${Math.round(timeoutMs / 1000)}s. Original laboratory report is preserved unmodified; please retry.`,
+          "AI_PROVIDER_TIMEOUT",
+          504
+        )
+      );
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function classifyProviderError(err: unknown, providerLabel: string): EnvConfigError {
+  if (err instanceof EnvConfigError) return err;
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  const status = Number((err as { status?: number; statusCode?: number })?.status ?? (err as { statusCode?: number })?.statusCode ?? 0);
+  if (status === 429 || /quota|rate.?limit|resource_exhausted|429/i.test(raw)) {
+    return new EnvConfigError(
+      `Live ${providerLabel} quota or rate limit exceeded. Original laboratory report is preserved unmodified; please retry shortly.`,
+      "AI_PROVIDER_QUOTA_EXCEEDED",
+      429
+    );
+  }
+  if (status === 503 || /unavailable|overloaded|503/i.test(raw)) {
+    return new EnvConfigError(
+      `Live ${providerLabel} service is temporarily unavailable. Original laboratory report is preserved unmodified; please retry shortly.`,
+      "AI_PROVIDER_UNAVAILABLE",
+      503
+    );
+  }
+  return new EnvConfigError(
+    `Live ${providerLabel} request failed: ${sanitizeErrorMessage(err, "Provider error")}`,
+    "AI_PROVIDER_ERROR",
+    502
+  );
+}
+
+export function validateAndFilterResponse(
   rawContent: string,
   report: LabReport,
   providerLabel: string
@@ -115,12 +167,20 @@ function validateAndFilterResponse(
     );
   }
 
-  const parsed = ReportExplanationResponseSchema.parse(parsedJson);
+  const schemaResult = ReportExplanationResponseSchema.safeParse(parsedJson);
+  if (!schemaResult.success) {
+    throw new EnvConfigError(
+      `Live ${providerLabel} returned an incomplete or malformed explanation structure.`,
+      "AI_PROVIDER_SCHEMA_MISMATCH",
+      502
+    );
+  }
+  const parsed = schemaResult.data;
 
   // Verify AI did not hallucinate unknown test IDs or drop input tests
   const validIds = new Set(report.tests.map((t) => t.id));
   const filteredTests = parsed.tests.filter((t) => validIds.has(t.testId));
-  if (filteredTests.length !== report.tests.length) {
+  if (parsed.tests.length !== validIds.size || filteredTests.length !== validIds.size || new Set(filteredTests.map(t => t.testId)).size !== validIds.size) {
     throw new EnvConfigError(
       `Live ${providerLabel} response returned ${filteredTests.length} matching test explanations for ${report.tests.length} input tests.`,
       "AI_PROVIDER_SCHEMA_MISMATCH",
@@ -128,10 +188,59 @@ function validateAndFilterResponse(
     );
   }
 
-  return {
-    summary: parsed.summary,
-    tests: filteredTests,
-  };
+  const BANNED_CLINICAL_CLAIMS =
+    /\b(you\s+have\s+(?:a\s+)?(?:disease|diabetes|anemia|cancer|infection|hypothyroidism|hyperthyroidism|kidney\s+disease|liver\s+disease)|diagnosed\s+with|start\s+treatment|stop\s+taking|prescribe|dosage|take\s+\d+\s*mg|guaranteed?\s+(?:good\s+)?health)\b/i;
+
+  const extractNumbers = (text: string): string[] =>
+    (text.match(/\b\d+(?:\.\d+)?\b/g) ?? []).map((n) => String(Number(n)));
+
+  const testById = new Map(report.tests.map((t) => [t.id, t]));
+  const allReportNumbers = new Set<string>([
+    String(report.tests.length),
+    ...report.tests.flatMap((t) =>
+      extractNumbers(`${t.testName} ${t.resultValue} ${t.unit} ${t.referenceRange.rawText}`)
+    ),
+    // Count of normal/abnormal tests
+    ...Array.from({ length: report.tests.length + 1 }, (_, i) => String(i)),
+  ]);
+
+  if (BANNED_CLINICAL_CLAIMS.test(parsed.summary)) {
+    throw new EnvConfigError("Summary contains disallowed diagnostic or treatment claim.", "AI_UNSUPPORTED_CLAIM", 422);
+  }
+  for (const num of extractNumbers(parsed.summary)) {
+    if (!allReportNumbers.has(num)) {
+      throw new EnvConfigError("Summary contains ungrounded numeric value.", "AI_UNSUPPORTED_CLAIM", 422);
+    }
+  }
+
+  for (const t of filteredTests) {
+    const source = testById.get(t.testId)!;
+    const narrativeFields = [
+      t.whatItMeasures,
+      t.whatValueMeans,
+      t.rangeRelation,
+      t.limitations,
+      t.doctorDiscussion,
+    ];
+    for (const text of narrativeFields) {
+      if (BANNED_CLINICAL_CLAIMS.test(text)) {
+        throw new EnvConfigError("Clinical narrative requires source review.", "AI_UNSUPPORTED_CLAIM", 422);
+      }
+    }
+
+    const allowedNumbers = new Set<string>([
+      ...extractNumbers(`${source.testName} ${source.resultValue} ${source.unit} ${source.referenceRange.rawText}`),
+      // Standard benign clinical timeframe/chemical numbers (e.g. 2-3 months for HbA1c, B12, T3/T4, 25-OH, 1.73m2)
+      "1", "2", "3", "4", "12", "24", "25", "1.73",
+    ]);
+    for (const num of extractNumbers(`${t.whatValueMeans} ${t.rangeRelation}`)) {
+      if (!allowedNumbers.has(num)) {
+        throw new EnvConfigError("Clinical narrative requires source review.", "AI_UNSUPPORTED_CLAIM", 422);
+      }
+    }
+  }
+
+  return parsed;
 }
 
 /**
@@ -165,46 +274,50 @@ export async function generateReportExplanation(report: LabReport): Promise<{
     const startedAt = Date.now();
     try {
       const ai = new GoogleGenAI({ apiKey: env.GEMINI_API_KEY });
-      const response = await ai.models.generateContent({
-        model: env.GEMINI_MODEL,
-        contents: `Generate patient-friendly, medically accurate explanations for this lab report JSON:\n${JSON.stringify(
-          untrustedPayload
-        )}`,
-        config: {
-          systemInstruction: LAB_SAFETY_SYSTEM_PROMPT,
-          temperature: 0.2,
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              summary: { type: Type.STRING },
-              tests: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    testId: { type: Type.STRING },
-                    whatItMeasures: { type: Type.STRING },
-                    whatValueMeans: { type: Type.STRING },
-                    rangeRelation: { type: Type.STRING },
-                    limitations: { type: Type.STRING },
-                    doctorDiscussion: { type: Type.STRING },
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: env.GEMINI_MODEL,
+          contents: `Generate patient-friendly, medically accurate explanations for this lab report JSON:\n${JSON.stringify(
+            untrustedPayload
+          )}`,
+          config: {
+            systemInstruction: LAB_SAFETY_SYSTEM_PROMPT,
+            temperature: 0.2,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                summary: { type: Type.STRING },
+                tests: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      testId: { type: Type.STRING },
+                      whatItMeasures: { type: Type.STRING },
+                      whatValueMeans: { type: Type.STRING },
+                      rangeRelation: { type: Type.STRING },
+                      limitations: { type: Type.STRING },
+                      doctorDiscussion: { type: Type.STRING },
+                    },
+                    required: [
+                      "testId",
+                      "whatItMeasures",
+                      "whatValueMeans",
+                      "rangeRelation",
+                      "limitations",
+                      "doctorDiscussion",
+                    ],
                   },
-                  required: [
-                    "testId",
-                    "whatItMeasures",
-                    "whatValueMeans",
-                    "rangeRelation",
-                    "limitations",
-                    "doctorDiscussion",
-                  ],
                 },
               },
+              required: ["summary", "tests"],
             },
-            required: ["summary", "tests"],
           },
-        },
-      });
+        }),
+        AI_REQUEST_TIMEOUT_MS,
+        "Live Gemini request"
+      );
 
       const durationMs = Date.now() - startedAt;
       const content = response.text;
@@ -244,12 +357,7 @@ export async function generateReportExplanation(report: LabReport): Promise<{
         },
       };
     } catch (err) {
-      if (err instanceof EnvConfigError) throw err;
-      throw new EnvConfigError(
-        `Live Gemini request failed: ${sanitizeErrorMessage(err, "Provider error")}`,
-        "AI_PROVIDER_ERROR",
-        502
-      );
+      throw classifyProviderError(err, "Gemini");
     }
   }
 
@@ -258,6 +366,7 @@ export async function generateReportExplanation(report: LabReport): Promise<{
     const startedAt = Date.now();
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
+      signal: AbortSignal.timeout(AI_REQUEST_TIMEOUT_MS),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${env.OPENAI_API_KEY}`,

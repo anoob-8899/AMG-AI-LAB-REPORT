@@ -159,8 +159,8 @@ export function getServerEnv(): ServerEnv {
     );
   }
 
-  // Default DEMO_MODE to true when unset so local/preview demonstration mode remains functional
-  const DEMO_MODE = parseBool(process.env.DEMO_MODE, true);
+  // Hosted demonstrations must opt in explicitly.
+  const DEMO_MODE = parseBool(process.env.DEMO_MODE, process.env.NODE_ENV !== "production");
 
   const supabaseUrl = clean(process.env.NEXT_PUBLIC_SUPABASE_URL);
   const supabasePublishableKey = clean(process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY);

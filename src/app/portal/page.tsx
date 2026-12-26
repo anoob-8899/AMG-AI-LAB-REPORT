@@ -1,4 +1,5 @@
 "use client";
+import { reportPdf } from "@/lib/report-download";
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -32,7 +33,19 @@ type PortalTab = "home" | "reports" | "trends" | "profile";
 const RELEASED_STATUSES = ["Approved", "Ready to Send", "Sent", "Delivered", "Viewed"];
 
 export default function PatientPortalPage() {
-  const { patients, reports, settings, markDeliveryViewed, showToast } = useAmgStore();
+  const {
+    isDemoMode,
+    authAuthenticated,
+    authLoading,
+    authActor,
+    signIn,
+    signOut,
+    patients,
+    reports,
+    settings,
+    markDeliveryViewed,
+    showToast,
+  } = useAmgStore();
 
   // Default to Suresh Iyer (has approved current report + 2 compatible historical reports for Trends)
   const demoAuthorizedPatients = patients.filter((p) =>
@@ -46,19 +59,16 @@ export default function PatientPortalPage() {
   const [otpVerified, setOtpVerified] = useState<boolean>(false);
   const [otpInput, setOtpInput] = useState<string>("482910");
   const [otpError, setOtpError] = useState<string>("");
-  const [isDemoMode, setIsDemoMode] = useState<boolean>(true);
+  const [loginEmail, setLoginEmail] = useState<string>("");
+  const [loginPassword, setLoginPassword] = useState<string>("");
+  const [loginSubmitting, setLoginSubmitting] = useState<boolean>(false);
+  const [loginError, setLoginError] = useState<string>("");
 
-  React.useEffect(() => {
-    fetch("/api/auth/session", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (data && typeof data.demoMode === "boolean") {
-          setIsDemoMode(data.demoMode);
-          if (!data.demoMode) setOtpInput("");
-        }
-      })
-      .catch(() => {});
-  }, []);
+  const isStaffActor = Boolean(
+    authActor?.roles.some((r) =>
+      ["laboratory_admin", "laboratory_staff", "authorized_reviewer"].includes(r)
+    )
+  );
 
   const [tab, setTab] = useState<PortalTab>("home");
   const [activeReportId, setActiveReportId] = useState<string>("");
@@ -67,20 +77,33 @@ export default function PatientPortalPage() {
   const [contactOpen, setContactOpen] = useState<boolean>(false);
   const [historySearch, setHistorySearch] = useState<string>("");
 
-  const patient =
-    patients.find((p) => p.id === activePatientId) || demoAuthorizedPatients[0] || patients[0];
+  const patient = isDemoMode
+    ? patients.find((p) => p.id === activePatientId) || demoAuthorizedPatients[0] || patients[0]
+    : patients.find((p) => p.id === authActor?.patientId) || patients[0];
 
   // Strict patient isolation: ONLY this patient's staff-approved reports are ever accessible
   const authorizedReports = useMemo(
     () =>
       reports
-        .filter(
-          (r) =>
-            r.patientId === patient?.id && RELEASED_STATUSES.includes(r.status)
-        )
+        .filter((r) => {
+          if (!RELEASED_STATUSES.includes(r.status)) return false;
+          if (isDemoMode) return r.patientId === patient?.id;
+          return !patient || r.patientId === patient.id;
+        })
         .sort((a, b) => b.reportDate.localeCompare(a.reportDate)),
-    [reports, patient?.id]
+    [reports, patient, isDemoMode]
   );
+
+  const handleLiveSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    setLoginSubmitting(true);
+    const result = await signIn(loginEmail.trim(), loginPassword);
+    setLoginSubmitting(false);
+    if (!result.ok) {
+      setLoginError(result.error || "Invalid email or password.");
+    }
+  };
 
   const activeReport: LabReport | undefined =
     authorizedReports.find((r) => r.id === activeReportId) || authorizedReports[0];
@@ -104,13 +127,7 @@ export default function PatientPortalPage() {
 
   const downloadPdf = async (report: LabReport, kind: "original" | "explained") => {
     try {
-      const res = await fetch(`/api/reports/pdf?kind=${kind}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report }),
-      });
-      if (!res.ok) throw new Error("PDF download failed");
-      const blob = await res.blob();
+      const blob = await reportPdf(report, kind);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -179,8 +196,87 @@ export default function PatientPortalPage() {
     return Array.from(seriesMap.values()).filter((s) => s.points.length >= 2);
   }, [authorizedReports]);
 
-  // OTP Identity Verification Screen
-  if (settings.requireOtpForPatients && !otpVerified) {
+  // Live Mode: require server-verified Supabase authentication (no demo OTP bypass)
+  if (!isDemoMode && authLoading) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F0F2F1] px-4 py-8">
+        <div className="amg-card w-full max-w-[390px] p-6 text-center text-[13px] text-[#64736F]">
+          Checking patient session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!isDemoMode && !authAuthenticated) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#F0F2F1] px-4 py-8">
+        <div className="w-full max-w-[390px] space-y-5">
+          <div className="flex flex-col items-center text-center">
+            <AmgLogo size={42} tint={settings.logoTint} />
+            <h1 className="mt-3 text-[18px] font-semibold text-[#202928]">
+              {settings.labName}
+            </h1>
+            <p className="text-[12px] text-[#64736F]">{settings.subtitle}</p>
+          </div>
+
+          <div className="amg-card p-5">
+            <div className="flex items-center gap-2 text-[14px] font-semibold text-[#202928]">
+              <Lock className="h-4 w-4 text-[#388E83]" strokeWidth={1.75} />
+              Patient Portal Sign In
+            </div>
+            <p className="mt-1.5 text-[12px] text-[#64736F]">
+              Sign in with your authorized AMG Labs patient account to view your approved reports.
+            </p>
+
+            <form onSubmit={handleLiveSignIn} className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[#4B5A57]">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="patient@example.com"
+                  className="w-full rounded-[8px] border border-[#DCE3E0] bg-white px-3 py-2 text-[13px] text-[#202928] focus:border-[#388E83] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[#4B5A57]">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  className="w-full rounded-[8px] border border-[#DCE3E0] bg-white px-3 py-2 text-[13px] text-[#202928] focus:border-[#388E83] focus:outline-none"
+                />
+              </div>
+
+              {loginError && (
+                <div className="rounded-[8px] bg-[#F0F2F1] px-3 py-2 text-[11.5px] text-[#202928]">
+                  {loginError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loginSubmitting}
+                className="w-full rounded-[8px] bg-[#123C40] py-2.5 text-[13px] font-medium text-white hover:bg-[#0E2F33] disabled:opacity-60"
+              >
+                {loginSubmitting ? "Signing In..." : "Sign In to My Reports"}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // OTP Identity Verification Screen (Demonstration Mode only)
+  if (isDemoMode && settings.requireOtpForPatients && !otpVerified) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#F0F2F1] px-4 py-8">
         <div className="w-full max-w-[390px] space-y-5">
@@ -352,26 +448,28 @@ export default function PatientPortalPage() {
               <section className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <AvatarPortrait
-                    name={patient.fullName}
-                    initials={patient.initials}
+                    name={patient?.fullName || authActor?.fullName || "Patient"}
+                    initials={patient?.initials || "PT"}
                     size={42}
                   />
                   <div>
                     <div className="text-[11.5px] text-[#64736F]">Welcome back,</div>
                     <h1 className="text-[16.5px] font-semibold leading-tight text-[#202928]">
-                      {patient.fullName}
+                      {patient?.fullName || authActor?.fullName || "Patient"}
                     </h1>
                     <div className="text-[11px] text-[#869490]">
-                      {patient.patientCode}
+                      {patient?.patientCode || authActor?.email || ""}
                     </div>
                   </div>
                 </div>
-                <Link
-                  href="/"
-                  className="rounded-[7px] border border-[#DCE3E0] bg-[#F8F9F8] px-2.5 py-1 text-[11px] font-medium text-[#4B5A57] hover:bg-[#E5EEEB]"
-                >
-                  Staff View
-                </Link>
+                {(isDemoMode || isStaffActor) && (
+                  <Link
+                    href="/"
+                    className="rounded-[7px] border border-[#DCE3E0] bg-[#F8F9F8] px-2.5 py-1 text-[11px] font-medium text-[#4B5A57] hover:bg-[#E5EEEB]"
+                  >
+                    Staff View
+                  </Link>
+                )}
               </section>
 
               {/* Latest Report Card (No Health Score) */}
@@ -589,6 +687,15 @@ export default function PatientPortalPage() {
                 )}
               </section>
             </div>
+          ) : tab === "home" && !activeReport ? (
+            <div className="amg-card p-6 text-center">
+              <h2 className="text-[15px] font-semibold text-[#202928]">
+                No Approved Reports Yet
+              </h2>
+              <p className="mt-1.5 text-[12.5px] text-[#64736F]">
+                Your laboratory reports will appear here once verified and approved by an authorized AMG Labs reviewer.
+              </p>
+            </div>
           ) : tab === "reports" ? (
             <div className="space-y-3.5 pb-4">
               <h1 className="text-[17px] font-semibold text-[#202928]">
@@ -709,33 +816,47 @@ export default function PatientPortalPage() {
                 </section>
               )}
 
-              <section className="amg-card p-4 text-[12px]">
-                <div className="font-semibold text-[#202928]">
-                  Switch Patient
-                </div>
-                <select
-                  value={activePatientId}
-                  onChange={(e) => {
-                    setActivePatientId(e.target.value);
-                    setActiveReportId("");
-                    setSelectedTest(null);
-                  }}
-                  className="mt-2.5 w-full rounded-[8px] border border-[#DCE3E0] bg-white px-2.5 py-2 text-[12.5px]"
-                >
-                  {demoAuthorizedPatients.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.fullName} ({p.patientCode})
-                    </option>
-                  ))}
-                </select>
-              </section>
+              {isDemoMode && (
+                <section className="amg-card p-4 text-[12px]">
+                  <div className="font-semibold text-[#202928]">
+                    Switch Patient
+                  </div>
+                  <select
+                    value={activePatientId}
+                    onChange={(e) => {
+                      setActivePatientId(e.target.value);
+                      setActiveReportId("");
+                      setSelectedTest(null);
+                    }}
+                    className="mt-2.5 w-full rounded-[8px] border border-[#DCE3E0] bg-white px-2.5 py-2 text-[12.5px]"
+                  >
+                    {demoAuthorizedPatients.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.fullName} ({p.patientCode})
+                      </option>
+                    ))}
+                  </select>
+                </section>
+              )}
 
-              <Link
-                href="/"
-                className="block w-full rounded-[10px] bg-[#123C40] py-2.5 text-center text-[12.5px] font-medium text-white"
-              >
-                Switch to Laboratory Staff Dashboard
-              </Link>
+              {!isDemoMode && (
+                <button
+                  type="button"
+                  onClick={() => void signOut()}
+                  className="block w-full rounded-[10px] border border-[#DCE3E0] bg-white py-2.5 text-center text-[12.5px] font-medium text-[#202928] hover:bg-[#E5EEEB]"
+                >
+                  Sign Out
+                </button>
+              )}
+
+              {(isDemoMode || isStaffActor) && (
+                <Link
+                  href="/"
+                  className="block w-full rounded-[10px] bg-[#123C40] py-2.5 text-center text-[12.5px] font-medium text-white"
+                >
+                  Switch to Laboratory Staff Dashboard
+                </Link>
+              )}
             </div>
           )}
         </main>

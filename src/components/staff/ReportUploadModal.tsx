@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   FileUp,
@@ -36,6 +36,11 @@ export function ReportUploadModal({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [selectedPatientId, setSelectedPatientId] = useState(patients[0]?.id || "");
+  useEffect(() => {
+    if (!selectedPatientId && patients[0]?.id) {
+      setSelectedPatientId(patients[0].id);
+    }
+  }, [patients, selectedPatientId]);
   const [category, setCategory] = useState<LabReport["category"]>("Complete Blood Count");
   const [isScanned, setIsScanned] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -80,32 +85,87 @@ export function ReportUploadModal({
         .filter((r) => r.patientId === patient.id)
         .map((r) => r.fileHash);
 
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("patientId", patient.id);
-      formData.append("patientName", patient.fullName);
-      formData.append("patientCode", patient.patientCode);
-      formData.append("patientAge", String(patient.age));
-      formData.append("patientSex", patient.sex);
-      formData.append("category", category);
-      formData.append("isScanned", String(isScanned));
-      formData.append("uploadedBy", currentStaff.name);
-      formData.append("existingHashes", JSON.stringify(existingHashes));
+      let res: Response;
+      if (patient.isDemoData === false) {
+        // Live mode: direct authenticated upload to private Supabase Storage via signed URL
+        // (bypasses Vercel's ~4.5 MB serverless request body ceiling while supporting up to 20 MB)
+        const initRes = await fetch("/api/reports/upload-url", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            patientId: patient.id,
+            fileName: file.name,
+            fileSizeBytes: file.size,
+          }),
+        });
+        if (!initRes.ok) {
+          const initErr = await initRes.json().catch(() => ({}));
+          throw new Error(initErr.error || "Unable to prepare secure PDF upload.");
+        }
+        const { reportId, storagePath, signedUrl } = (await initRes.json()) as {
+          reportId: string;
+          storagePath: string;
+          signedUrl: string;
+        };
 
-      setProgress(55);
-      setPhase("extracting");
+        setProgress(40);
+        const putRes = await fetch(signedUrl, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/pdf",
+            "x-upsert": "false",
+          },
+          body: file,
+        });
+        if (!putRes.ok) {
+          throw new Error("Direct upload to private storage failed. Please retry.");
+        }
 
-      const res = await fetch("/api/reports/extract", {
-        method: "POST",
-        body: formData,
-      });
+        setProgress(65);
+        setPhase("extracting");
+        res = await fetch("/api/reports", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reportId,
+            patientId: patient.id,
+            storagePath,
+            fileName: file.name,
+            category,
+            isScanned,
+          }),
+        });
+      } else {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("patientId", patient.id);
+        formData.append("patientName", patient.fullName);
+        formData.append("patientCode", patient.patientCode);
+        formData.append("patientAge", String(patient.age));
+        formData.append("patientSex", patient.sex);
+        formData.append("category", category);
+        formData.append("isScanned", String(isScanned));
+        formData.append("uploadedBy", currentStaff.name);
+        formData.append("existingHashes", JSON.stringify(existingHashes));
+
+        setProgress(55);
+        setPhase("extracting");
+        res = await fetch("/api/reports/extract", {
+          method: "POST",
+          body: formData,
+        });
+      }
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || "Report extraction failed.");
       }
 
-      const data = (await res.json()) as { report: LabReport };
+      const data = (await res.json()) as { report: LabReport; sha256: string };
+      if (data.report.isDemoData === true) {
+        const cache = await caches.open("amg-synthetic-originals");
+        await cache.put("/demo-original/" + data.report.id, new Response(file, {headers: {"X-Original-SHA256":data.sha256}}));
+      }
       setProgress(100);
       setPhase("done");
       addUploadedReport(data.report);

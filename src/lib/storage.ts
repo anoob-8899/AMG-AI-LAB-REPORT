@@ -162,13 +162,13 @@ export async function uploadExplainedReportPdf(
   }
 ): Promise<{ storagePath: string }> {
   const safeCode = sanitizeFileName(params.reportCode);
-  const storagePath = `explained/${params.patientId}/${params.reportId}/${safeCode}_AMG_Explained.pdf`;
+  const storagePath = `explained/${params.patientId}/${params.reportId}/${safeCode}_${crypto.randomUUID()}.pdf`;
 
   const { error } = await supabase.storage
     .from(LAB_REPORTS_BUCKET)
     .upload(storagePath, params.buffer, {
       contentType: "application/pdf",
-      upsert: true,
+      upsert: false,
     });
 
   if (error) {
@@ -228,4 +228,50 @@ export async function downloadReportPdfBytes(
 
   const arrayBuffer = await data.arrayBuffer();
   return Buffer.from(arrayBuffer);
+}
+
+/**
+ * Generates a scoped, single-use signed upload URL for direct browser-to-Supabase-Storage
+ * uploads of original laboratory PDFs (bypasses Vercel's ~4.5 MB serverless body limit
+ * while preserving the 20 MB PDF ceiling and strict path ownership).
+ */
+export async function createSignedOriginalUploadUrl(
+  supabase: SupabaseClient,
+  params: {
+    patientId: string;
+    reportId: string;
+    fileName: string;
+  }
+): Promise<{ storagePath: string; signedUrl: string; token: string }> {
+  const safeName = sanitizeFileName(params.fileName);
+  const storagePath = `originals/${params.patientId}/${params.reportId}/${safeName}`;
+
+  const { data, error } = await supabase.storage
+    .from(LAB_REPORTS_BUCKET)
+    .createSignedUploadUrl(storagePath, { upsert: false });
+
+  if (error || !data?.signedUrl || !data?.token) {
+    throw new EnvConfigError(
+      `Failed to generate signed upload URL: ${error?.message || "unknown error"}`,
+      "STORAGE_SIGNED_UPLOAD_FAILED",
+      502
+    );
+  }
+
+  return {
+    storagePath,
+    signedUrl: data.signedUrl,
+    token: data.token,
+  };
+}
+
+/**
+ * Removes an invalid, duplicate, or failed uploaded object from private storage.
+ */
+export async function removeStoredReportObject(
+  supabase: SupabaseClient,
+  storagePath: string
+): Promise<void> {
+  if (!storagePath) return;
+  await supabase.storage.from(LAB_REPORTS_BUCKET).remove([storagePath]).catch(() => {});
 }

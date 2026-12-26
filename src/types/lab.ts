@@ -121,6 +121,7 @@ export interface ExtractedTestResult {
   labNotes?: string;
   extractionConfidence: number; // 0 to 1
   ocrConfidence?: number; // 0 to 1 when extracted via OCR
+  sourceRow?: number;
   sourcePage?: number; // 1-based page index in original PDF
   unreadableFlag?: boolean;
   needsVerification: boolean;
@@ -170,10 +171,10 @@ export interface ExtractedPatientMetadata {
 
 export interface PatientIdentityCheck {
   matched: boolean;
-  nameMatch: boolean;
-  idMatch: boolean;
-  ageMatch: boolean;
-  sexMatch: boolean;
+  nameMatch: boolean | null;
+  idMatch: boolean | null;
+  ageMatch: boolean | null;
+  sexMatch: boolean | null;
   extractedName?: string;
   extractedId?: string;
   extractedAge?: number;
@@ -202,6 +203,7 @@ export interface ReportExtractionMetadata {
 }
 
 export interface LabReport {
+  reviewRevision?: string;
   id: string;
   reportCode: string; // e.g., AMG-RPT-4021
   patientId: string;

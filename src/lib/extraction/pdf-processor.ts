@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,7 +20,7 @@ export const DEFAULT_PROCESSING_TIMEOUT_MS = 90_000;
 const MIN_DIGITAL_ALPHANUM_CHARS = 35;
 const MAX_CANVAS_WIDTH = 2600;
 const MAX_CANVAS_HEIGHT = 3400;
-const DEFAULT_OCR_SCALE = 2.2;
+const DEFAULT_OCR_SCALE = 2.6;
 
 interface PdfTextItemLike {
   str?: string;
@@ -132,14 +133,16 @@ function preprocessCanvasForOcr(ctx: any, width: number, height: number): void {
     }
   }
 
-  const span = Math.max(1, maxLum - minLum);
+  // Sparse scans can have both percentiles in the white background.
+  if (maxLum - minLum < 16) return;
+  const span = maxLum - minLum;
   const stretched = new Uint8Array(pixelCount);
   for (let p = 0; p < pixelCount; p += 1) {
     let norm = ((gray[p] - minLum) * 255) / span;
     if (norm < 0) norm = 0;
     if (norm > 255) norm = 255;
-    // Slight gamma darkening on mid-tones to strengthen thin font strokes
-    const boosted = norm < 210 ? Math.max(0, norm * 0.92) : Math.min(255, norm * 1.04);
+    // Slight gamma darkening on mid-tones and faint punctuation (decimal points)
+    const boosted = norm < 230 ? Math.max(0, norm * 0.88) : Math.min(255, norm * 1.02);
     stretched[p] = Math.round(boosted);
   }
 
@@ -193,11 +196,14 @@ export async function processPdfDocument(params: {
   }
 
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const workerPath = path.resolve(
-    process.cwd(),
-    "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"
-  );
-  pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(workerPath).href;
+  const candidateWorkerPaths: string[] = [
+    path.resolve(process.cwd(), "node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"),
+    path.resolve(process.cwd(), ".next/server/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs"),
+  ];
+  const resolvedWorkerPath = candidateWorkerPaths.find((p) => fs.existsSync(p));
+  if (resolvedWorkerPath) {
+    pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(resolvedWorkerPath).href;
+  }
 
   // Copy bytes into a fresh Uint8Array so the original Buffer is never detached or modified
   const pdfBytes = new Uint8Array(params.buffer.length);

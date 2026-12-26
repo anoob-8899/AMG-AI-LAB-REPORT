@@ -136,7 +136,7 @@ const TEST_KB: Record<
   },
   EGFR: {
     measures: "Estimated kidney filtration rate.",
-    aboveNote: "Within expected filtration range.",
+    aboveNote: "Above the reported reference range.",
     belowNote: "Below range; review hydration and repeat testing.",
     withinNote: "Within the normal range.",
     limitations: "Estimate that can vary with hydration.",
@@ -174,7 +174,9 @@ export function generateDeterministicDemoExplanation(
   ).length;
 
   let summary = "";
-  if (outOfRangeTests.length === 0) {
+  if (report.tests.some(t => t.classification === "unclassified")) {
+    summary = "Some results have no confirmed range classification. Review each result and its laboratory reference range with your doctor.";
+  } else if (outOfRangeTests.length === 0) {
     summary = `All ${report.tests.length} tests in your ${report.category} are within normal range. Review with your doctor at your next visit.`;
   } else {
     const names = outOfRangeTests.map((t) => t.testName).join(", ");

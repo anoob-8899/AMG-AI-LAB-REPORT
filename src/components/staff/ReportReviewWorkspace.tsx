@@ -1,4 +1,5 @@
 "use client";
+import { reportPdf } from "@/lib/report-download";
 
 import React, { useState } from "react";
 import {
@@ -37,12 +38,14 @@ export function ReportReviewWorkspace({
     applyGeneratedExplanation,
     updateTestExplanation,
     updateSummaryText,
+    liveAction,
     approveReport,
     requestCorrection,
     showToast,
   } = useAmgStore();
 
   const report: LabReport | undefined = reports.find((r) => r.id === reportId);
+  const [reviewedRevision, setReviewedRevision] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
   const [reviewerNotes, setReviewerNotes] = useState(report?.reviewerNotes || "");
   const [editingSummary, setEditingSummary] = useState(false);
@@ -78,7 +81,7 @@ export function ReportReviewWorkspace({
 
   const unverifiedCount = report.tests.filter((t) => !t.verifiedByStaff).length;
   const isIdentityConfirmed = report.patientIdentityVerified !== false;
-  const isVerificationComplete = unverifiedCount === 0 && isIdentityConfirmed;
+  const isVerificationComplete = report.tests.length > 0 && report.tests.every(t => !t.unreadableFlag && t.resultValue.trim()) && unverifiedCount === 0 && isIdentityConfirmed;
   const isApprovedOrLater = [
     "Approved",
     "Ready to Send",
@@ -105,10 +108,14 @@ export function ReportReviewWorkspace({
     }
     setGenerating(true);
     try {
+      if (report.isDemoData === false) {
+        await liveAction(report.id, "explain", {});
+        return;
+      }
       const res = await fetch("/api/reports/explain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report }),
+        body: JSON.stringify({ report: {...report,isDemoData:true} }),
       });
       if (!res.ok) {
         const errBody = await res.json().catch(() => ({}));
@@ -129,13 +136,7 @@ export function ReportReviewWorkspace({
 
   const downloadPdf = async (kind: "original" | "explained") => {
     try {
-      const res = await fetch(`/api/reports/pdf?kind=${kind}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ report }),
-      });
-      if (!res.ok) throw new Error("PDF generation failed");
-      const blob = await res.blob();
+      const blob = await reportPdf(report, kind);
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -363,6 +364,7 @@ export function ReportReviewWorkspace({
                             {(test.sourcePage || lowConf) && (
                               <div className="mt-0.5 text-[10px] text-[#869490]">
                                 {test.sourcePage ? `p.${test.sourcePage}` : ""}
+                                {test.sourceRow ? ` · row ${test.sourceRow}` : ""}
                                 {lowConf
                                   ? `${test.sourcePage ? " · " : ""}Low conf (${Math.round(
                                       test.extractionConfidence * 100
@@ -400,7 +402,7 @@ export function ReportReviewWorkspace({
                           </div>
                         ) : (
                           <>
-                            {test.resultValue}{" "}
+                            {test.resultValue || "Unreadable — verify original"}{" "}
                             <span className="font-normal text-[#64736F]">
                               {test.unit || (test.numericValue !== undefined ? "—" : "")}
                             </span>
@@ -720,6 +722,19 @@ export function ReportReviewWorkspace({
               </button>
 
               <div className="flex items-center gap-2">
+                {!isApprovedOrLater && report.reviewRevision && (
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-[#4B5A57]">
+                    <input
+                      type="checkbox"
+                      checked={reviewedRevision === report.reviewRevision}
+                      onChange={(e) =>
+                        setReviewedRevision(e.target.checked ? report.reviewRevision! : null)
+                      }
+                      className="rounded border-[#C8D3D0] text-[#388E83] focus:ring-[#388E83]"
+                    />
+                    <span>Explanations reviewed</span>
+                  </label>
+                )}
                 {isApprovedOrLater ? (
                   <button
                     type="button"
@@ -732,7 +747,7 @@ export function ReportReviewWorkspace({
                 ) : (
                   <button
                     type="button"
-                    disabled={!report.aiSummary}
+                    disabled={!report.aiSummary || !isVerificationComplete || (report.isDemoData === false && reviewedRevision !== report.reviewRevision)}
                     onClick={() => approveReport(report.id, reviewerNotes)}
                     className="flex items-center gap-1.5 rounded-[8px] bg-[#123C40] px-4 py-2 text-[12px] font-medium text-white hover:bg-[#0E2F33] disabled:opacity-50"
                   >

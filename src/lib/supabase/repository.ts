@@ -229,6 +229,7 @@ export async function persistReportWithTestsInDb(
       labNotes?: string;
       extractionConfidence: number;
       ocrConfidence?: number;
+      sourceRow?: number;
       sourcePage?: number;
       unreadableFlag?: boolean;
       needsVerification: boolean;
@@ -245,7 +246,7 @@ export async function persistReportWithTestsInDb(
       patient_id: params.patientId,
       category: params.category,
       report_title: params.reportTitle,
-      report_date: params.reportDate,
+      report_date: params.reportDate || null,
       status: params.status,
       original_storage_path: params.originalStoragePath,
       original_file_name: params.originalFileName,
@@ -288,6 +289,7 @@ export async function persistReportWithTestsInDb(
     lab_notes: t.labNotes ?? null,
     extraction_confidence: t.extractionConfidence,
     ocr_confidence: t.ocrConfidence ?? null,
+    source_row: t.sourceRow ?? null,
     source_page: t.sourcePage ?? null,
     unreadable_flag: Boolean(t.unreadableFlag),
     needs_verification: t.needsVerification,
@@ -345,6 +347,7 @@ export async function persistAiExplanationsInDb(
   supabase: SupabaseClient,
   params: {
     reportId: string;
+    revision: string;
     summary: string;
     tests: Array<{ testId: string } & TestExplanation>;
     aiMode: "live" | "demonstration";
@@ -353,9 +356,6 @@ export async function persistAiExplanationsInDb(
     actorRole: UserRole;
   }
 ): Promise<void> {
-  // Replace previous draft explanations for this report
-  await supabase.from("ai_explanations").delete().eq("report_id", params.reportId);
-
   const rows = [
     {
       report_id: params.reportId,
@@ -379,7 +379,7 @@ export async function persistAiExplanationsInDb(
     })),
   ];
 
-  const { error } = await supabase.from("ai_explanations").insert(rows);
+  const { error } = await supabase.rpc("save_report_explanations", {p_report:params.reportId,p_revision:params.revision,p_rows:rows});
   if (error) {
     throw new EnvConfigError(
       `Failed to persist AI explanations: ${error.message}`,
@@ -388,10 +388,7 @@ export async function persistAiExplanationsInDb(
     );
   }
 
-  await supabase
-    .from("laboratory_reports")
-    .update({ status: "Awaiting Review", updated_at: new Date().toISOString() })
-    .eq("id", params.reportId);
+
 
   await supabase.from("report_processing_history").insert({
     report_id: params.reportId,
@@ -408,79 +405,6 @@ export async function persistAiExplanationsInDb(
     entityId: params.reportId,
     action: "AI Explanation Generated",
     details: { ai_mode: params.aiMode, model_name: params.modelName, test_count: params.tests.length },
-  });
-}
-
-export async function recordReportApprovalInDb(
-  supabase: SupabaseClient,
-  params: {
-    reportId: string;
-    reviewerStaffProfileId: string;
-    decision: "approved" | "correction_requested";
-    reviewerNotes: string;
-    explainedStoragePath?: string;
-    actorUserId: string;
-    actorRole: UserRole;
-  }
-): Promise<void> {
-  const { error: approvalErr } = await supabase.from("report_approvals").insert({
-    report_id: params.reportId,
-    reviewer_id: params.reviewerStaffProfileId,
-    decision: params.decision,
-    reviewer_notes: params.reviewerNotes || null,
-  });
-
-  if (approvalErr) {
-    throw new EnvConfigError(
-      `Failed to record report approval: ${approvalErr.message}`,
-      "DB_WRITE_ERROR",
-      500
-    );
-  }
-
-  const nextStatus: ReportStatus =
-    params.decision === "approved" ? "Ready to Send" : "Verification Required";
-
-  const updatePayload: Record<string, unknown> = {
-    status: nextStatus,
-    updated_at: new Date().toISOString(),
-  };
-  if (params.explainedStoragePath) {
-    updatePayload.explained_storage_path = params.explainedStoragePath;
-  }
-
-  await supabase.from("laboratory_reports").update(updatePayload).eq("id", params.reportId);
-
-  if (params.decision === "approved") {
-    await supabase
-      .from("extracted_test_results")
-      .update({
-        verified_by_staff: true,
-        needs_verification: false,
-        verified_by: params.reviewerStaffProfileId,
-      })
-      .eq("report_id", params.reportId);
-  }
-
-  await supabase.from("report_processing_history").insert({
-    report_id: params.reportId,
-    from_status: "Awaiting Review",
-    to_status: nextStatus,
-    changed_by: params.actorUserId,
-    note: params.reviewerNotes || `Decision: ${params.decision}`,
-  });
-
-  await recordAuditLog(supabase, {
-    actorUserId: params.actorUserId,
-    actorRole: params.actorRole,
-    entityType: "laboratory_report",
-    entityId: params.reportId,
-    action: params.decision === "approved" ? "Report Approved" : "Correction Requested",
-    details: {
-      decision: params.decision,
-      reviewer_notes: params.reviewerNotes,
-      explained_storage_path: params.explainedStoragePath ?? null,
-    },
   });
 }
 
@@ -567,7 +491,8 @@ export async function loadReportByIdFromDb(
       patients ( id, patient_code, full_name, age, sex ),
       extracted_test_results ( * ),
       ai_explanations ( * ),
-      report_approvals ( *, staff_profiles ( full_name ) )
+      report_approvals ( *, staff_profiles ( full_name ) ),
+      report_processing_history ( * )
     `
     )
     .eq("id", reportId)
@@ -587,7 +512,8 @@ export async function listReportsFromDb(supabase: SupabaseClient): Promise<LabRe
       patients ( id, patient_code, full_name, age, sex ),
       extracted_test_results ( * ),
       ai_explanations ( * ),
-      report_approvals ( *, staff_profiles ( full_name ) )
+      report_approvals ( *, staff_profiles ( full_name ) ),
+      report_processing_history ( * )
     `
     )
     .order("created_at", { ascending: false });
@@ -616,7 +542,8 @@ function mapDbReportToLabReport(r: any): LabReport {
   const approvals: Array<Record<string, unknown>> = Array.isArray(r.report_approvals)
     ? r.report_approvals
     : [];
-  const latestApproval = approvals.sort((a, b) =>
+  const released = ["Approved","Ready to Send","Sent","Delivered","Viewed"].includes(r.status);
+  const latestApproval = approvals.filter(a => released && a.decision === "approved").sort((a, b) =>
     String(b.decided_at || "").localeCompare(String(a.decided_at || ""))
   )[0];
 
@@ -651,6 +578,7 @@ function mapDbReportToLabReport(r: any): LabReport {
           t.ocr_confidence !== null && t.ocr_confidence !== undefined
             ? Number(t.ocr_confidence)
             : undefined,
+        sourceRow: t.source_row ?? undefined,
         sourcePage:
           t.source_page !== null && t.source_page !== undefined
             ? Number(t.source_page)
@@ -679,11 +607,28 @@ function mapDbReportToLabReport(r: any): LabReport {
     createdDate.getMinutes()
   ).padStart(2, "0")}`;
 
-  const auditLog: AuditLogEntry[] = [];
+  const historyRows: Array<Record<string, unknown>> = Array.isArray(r.report_processing_history)
+    ? r.report_processing_history
+    : [];
+  const auditLog: AuditLogEntry[] = historyRows
+    .slice()
+    .sort((a, b) => String(b.created_at || "").localeCompare(String(a.created_at || "")))
+    .map((h) => ({
+      id: String(h.id ?? ""),
+      reportId: r.id,
+      timestamp: String(h.created_at ?? new Date().toISOString()),
+      actorName: h.changed_by ? "Laboratory Staff" : "System",
+      actorRole: "laboratory_staff" as UserRole,
+      action: h.from_status
+        ? `${String(h.from_status)} → ${String(h.to_status)}`
+        : String(h.to_status ?? "Updated"),
+      details: String(h.note ?? ""),
+    }));
 
   return {
     id: r.id,
     reportCode: r.report_code,
+    reviewRevision: r.review_revision,
     patientId: r.patient_id,
     patientName: patient.full_name || "Patient",
     patientCode: patient.patient_code || "",
@@ -691,7 +636,7 @@ function mapDbReportToLabReport(r: any): LabReport {
     patientSex: (patient.sex as LabReport["patientSex"]) || "Other",
     category: r.category as LabReport["category"],
     reportTitle: r.report_title,
-    reportDate: r.report_date,
+    reportDate: r.report_date ?? "",
     queueTime,
     status: r.status as ReportStatus,
     originalFileName: r.original_file_name,

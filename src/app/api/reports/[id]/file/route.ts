@@ -26,18 +26,22 @@ export async function GET(
     const isStaff = actor.roles.some((r) => STAFF_ROLES.includes(r));
 
     let storagePath: string | null = null;
+    let sha256: string | null = null;
+    let patientId: string;
     let fileName = "report.pdf";
 
     if (isStaff) {
       const { data: report } = await admin
         .from("laboratory_reports")
-        .select("original_storage_path, explained_storage_path, original_file_name, report_code")
+        .select("patient_id,file_sha256,original_storage_path, explained_storage_path, original_file_name, report_code")
         .eq("id", reportId)
         .maybeSingle();
 
       if (!report) {
         return NextResponse.json({ error: "Report not found." }, { status: 404 });
       }
+      sha256 = report.file_sha256;
+      patientId = report.patient_id;
       storagePath =
         kind === "explained" ? report.explained_storage_path : report.original_storage_path;
       fileName =
@@ -47,6 +51,8 @@ export async function GET(
     } else {
       // Strict patient authorization: must own the report AND report must be approved/released
       const { report } = await requirePatientReportAccess(reportId);
+      sha256 = report.file_sha256;
+      patientId = report.patient_id;
       storagePath =
         kind === "explained" ? report.explained_storage_path : report.original_storage_path;
       fileName =
@@ -62,11 +68,16 @@ export async function GET(
       );
     }
 
+    const prefix = [kind === "original" ? "originals" : "explained",patientId,reportId,""].join("/");
+    if (!storagePath.startsWith(prefix) || storagePath.slice(prefix.length).includes("/")) {
+      return NextResponse.json({error:"Report artifact binding is invalid."},{status:409});
+    }
     const signed = await createSignedReportUrl(admin, storagePath, 300);
     return NextResponse.json(
       {
         kind,
         fileName,
+        sha256: kind === "original" ? sha256 : null,
         signedUrl: signed.signedUrl,
         expiresInSeconds: signed.expiresInSeconds,
       },

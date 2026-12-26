@@ -17,10 +17,50 @@ export async function GET() {
     }
 
     const supabase = await createServerSupabaseClient();
-    const reports = await listReportsFromDb(supabase);
+    const [reports, patients] = await Promise.all([
+      listReportsFromDb(supabase),
+      supabase
+        .from("patients")
+        .select("id, patient_code, full_name, age, sex, date_of_birth, phone, email, created_at")
+        .is("deleted_at", null),
+    ]);
+
+    const patientRows = (patients.data ?? []).map((row) => ({
+      id: row.id,
+      patientCode: row.patient_code,
+      fullName: row.full_name,
+      age: row.age ?? 0,
+      sex: (row.sex as "Male" | "Female" | "Other") || "Other",
+      dateOfBirth: row.date_of_birth ?? "",
+      phone: row.phone ?? "",
+      email: row.email ?? "",
+      avatarBg: "#E5EEEB",
+      initials:
+        String(row.full_name || "PT")
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((p: string) => p[0]?.toUpperCase() || "")
+          .join("") || "PT",
+      createdAt: row.created_at,
+      isDemoData: false,
+      consent: {
+        id: `consent-${row.id}`,
+        patientId: row.id,
+        digitalDeliveryConsent: true,
+        aiExplanationConsent: true,
+        authorizedChannels: ["secure_link"],
+        updatedAt: row.created_at,
+        recordedBy: "Staff",
+      },
+    }));
 
     return NextResponse.json(
-      { reports },
+      {
+        patient: patientRows.find((p) => p.id === actor.patientId) ?? patientRows[0] ?? null,
+        patients: patientRows,
+        reports,
+      },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err) {
